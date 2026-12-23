@@ -1,15 +1,36 @@
+import { z } from 'zod';
 import { createDb, runMigrations, startQueue, storageFromEnv } from '@air/db';
 import { GithubApp } from '@air/github';
-import { loadEnv, OrchestratorEnv } from '@air/shared';
+import { JOB_NAMES, loadEnv, OrchestratorEnv } from '@air/shared';
 import { buildApp } from './app.ts';
+import { deliverOne } from './review/deliver/index.ts';
+import { integrationsFromEnv } from './review/integrations.ts';
 
 const env = loadEnv(OrchestratorEnv);
 await runMigrations(env.DATABASE_URL);
 const handle = createDb(env.DATABASE_URL);
 const queue = await startQueue(env.DATABASE_URL);
 const gh = GithubApp.fromEnv(env);
-const { app } = await buildApp({ env, db: handle.db, queue, gh, storage: storageFromEnv(env) });
+const integrations = integrationsFromEnv(env);
+const { app, hub } = await buildApp({
+  env,
+  db: handle.db,
+  queue,
+  gh,
+  integrations,
+  storage: storageFromEnv(env),
+});
 if (!gh) app.log.warn('GitHub App not configured: webhooks are disabled (POST /api/runs still works)');
+
+// Review deliveries run in the orchestrator: it holds the Slack/ClickUp tokens (workers never see them).
+const DeliverJob = z.object({ deliveryId: z.uuid() });
+await queue.work(JOB_NAMES.deliverSubmission, async (data) => {
+  const job = DeliverJob.parse(data);
+  await deliverOne(
+    { db: handle.db, gh, integrations, broadcast: (runId, body) => hub.toViewers(runId, body), log: app.log },
+    job.deliveryId,
+  );
+});
 
 const shutdown = async (signal: string) => {
   app.log.info({ signal }, 'shutting down');

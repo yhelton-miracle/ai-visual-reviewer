@@ -173,3 +173,58 @@ Non-obvious choices made while implementing `IMPLEMENTATION_PLAN.md`, newest las
   leaves an `awaiting_review` run, for UI work without a GitHub App or an API key.
 - **pnpm build scripts:** `allowBuilds: { esbuild: false }`. esbuild ships prebuilt binaries, so its install
   script is not needed. pnpm 12 failed the install while the decision was pending.
+
+## Phase 6 — Guided review and submission
+
+- **The renderers live in `packages/shared/src/review/`**, not `src/report/` as the plan says, because
+  `report.ts` already holds the Phase 5 report schemas. There is one `ReviewReport` model and three pure
+  functions (`toGithubMarkdown`, `toSlackBlocks`, `toClickupMarkdown`), each snapshot-tested. Each destination
+  has its own escaping:
+  - **GitHub:** HTML entities, markdown punctuation, and `@` followed by a zero-width space.
+  - **Slack:** `&<>` as entities, so `<!channel>`, `<@U…>` and links cannot be injected. Bare
+    `@here`/`@channel`/`@everyone` and `*_~\`` are also defused.
+  - **ClickUp:** plain text with mentions neutralized.
+- **Feedback not tied to a feature** goes into a `general` section of the report, not into a fake feature.
+- **The submission snapshot holds only accepted feedback.** Drafts block the submit (422 `draft_suggestions`).
+  Dismissed items are dropped. A feature that never ran is always submitted as `not_tested`, whatever outcome
+  was stored for it.
+- **Screenshots in delivered messages** link to the dashboard route `/runs/:id/feedback/:fid/screenshot`. The
+  route checks auth and repo access, then redirects to a 1-hour presigned URL. Raw presigned URLs never leave
+  the dashboard. The dashboard's own thumbnails use the same route, so AI suggestions (stored as raw keys by
+  the worker) and human feedback (presigned) render the same way.
+- **Delivery granularity:** one `deliveries` row per destination, and per ClickUp **task**. The task's
+  feature mapping is encoded in `targetRef` as `taskId|f1,f2`; an empty mapping means all features. A
+  failure on one task therefore retries only that task. ClickUp with no task becomes a `skipped` row
+  carrying the reason.
+- **Resubmit edits in place.** At submit time, the `externalId`/`externalData` of the previous submission's
+  *sent* delivery to the same target is copied forward. GitHub then updates the marker comment (or the commit
+  comment). ClickUp `PUT`s the stored comment, falling back to a new comment if it was deleted (404). Slack
+  `chat.update`s the parent and every reply, and posts replies only for features added since. Slack stores
+  each `ts` as soon as it is posted, so a retry after a partial failure never duplicates messages.
+- **GitHub review mode** posts a new review on every submission and dismisses the previous one. A review's
+  body cannot be edited, and a `COMMENT` review cannot be dismissed, so that case is ignored silently. The
+  check run is finalized with the submission's result: `failure` if any feature has changes requested,
+  `success` if all tested features are accepted, `neutral` if nothing was tested. Once a submission exists,
+  `publishRunSummary` steps aside so verdict edits cannot overwrite the submitted review.
+- **Retries are layered.** `requestJson` retries 429 inline (honoring `Retry-After` up to 30 s) and 5xx with
+  backoff, two times. A retryable failure then throws, so pg-boss retries the job (`retryLimit 5`,
+  exponential backoff, `singletonKey` = delivery id). After 5 attempts, or on a non-retryable 4xx, the row is
+  marked `failed` with the error, and the UI offers **Retry**. Deliveries run in the **orchestrator**: it is
+  the only process holding `SLACK_BOT_TOKEN` and `CLICKUP_API_TOKEN`.
+- **The Slack channel should be configured as an ID** (`C…`/`G…`). `conversations.info` needs one to verify
+  the bot is a member. A `#name` still posts, but the panel shows a warning.
+- **The orchestrator's run endpoint now returns `review` config.** The dashboard needs
+  `pauseWhileCommenting`. Opening the comment drawer pauses the run only if it was playing, and closing it
+  resumes only if it is still paused.
+- **`dev-run --persist [--repo o/n] [--clickup-task ID]`** records to Postgres/S3 through `DbRecorder`, so the
+  guided E2E covers feedback, the final review page and submission without a GitHub App.
+- **UI extras:**
+  - markup pen on the attached frame;
+  - quick-start phrases per feedback kind;
+  - a live checklist you can tick while watching (saved instantly);
+  - the suggested verdict preselected from feedback and checklist;
+  - a stepper that opens a read-only summary of each finished feature;
+  - text-only previews of the Slack/GitHub/ClickUp messages (no `{@html}`);
+  - a confetti + mascot celebration on the first submit;
+  - `/settings/repos/[id]` with **Test connection** (Slack `auth.test` plus channel membership, ClickUp
+    `GET /team`).

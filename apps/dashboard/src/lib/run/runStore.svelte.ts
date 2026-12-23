@@ -6,6 +6,7 @@ import {
   type BriefingPayload,
   type ClientMessageBody,
   type ControlCmd,
+  type DeliveryView,
   type FeatureResult,
   type FeatureView,
   type FeedbackView,
@@ -75,6 +76,7 @@ export function createRunStore(runId: string, fetchToken: () => Promise<TokenRes
     timeline: [] as TimelineItem[],
     agent: [] as AgentLine[],
     feedback: [] as FeedbackView[],
+    deliveries: [] as DeliveryView[],
     lastError: null as { message: string; at: number } | null,
     hasFrame: false,
     fps: 0,
@@ -87,6 +89,10 @@ export function createRunStore(runId: string, fetchToken: () => Promise<TokenRes
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- listeners are not reactive state
   const frameListeners = new Set<FrameListener>();
   let frameCount = 0;
+  /** Newest JPEG frame, kept for "attach current screen" (not reactive). */
+  let lastJpeg: Uint8Array | null = null;
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, not state
+  const scenarioStart = new Map<string, number>();
   const fpsTimer = setInterval(() => {
     s.fps = frameCount;
     frameCount = 0;
@@ -149,7 +155,10 @@ export function createRunStore(runId: string, fetchToken: () => Promise<TokenRes
         break;
       case 'scenario.updated':
         upsert(s.scenarios, m.scenario);
-        if (m.scenario.status === 'running') s.currentScenarioId = m.scenario.id;
+        if (m.scenario.status === 'running') {
+          s.currentScenarioId = m.scenario.id;
+          if (!scenarioStart.has(m.scenario.id)) scenarioStart.set(m.scenario.id, m.ts);
+        }
         break;
       case 'feature.updated':
         upsert(s.features, m.feature);
@@ -228,6 +237,8 @@ export function createRunStore(runId: string, fetchToken: () => Promise<TokenRes
         s.lastError = { message: m.message, at: Date.now() };
         break;
       case 'delivery.updated':
+        upsert(s.deliveries, m.delivery);
+        break;
       case 'worker.request_snapshot':
         break;
     }
@@ -262,6 +273,7 @@ export function createRunStore(runId: string, fetchToken: () => Promise<TokenRes
         const f = decodeFrame(ev.data);
         if (!f) return;
         frameCount++;
+        lastJpeg = f.jpeg;
         if (!s.hasFrame) s.hasFrame = true;
         for (const l of frameListeners) l(f.jpeg, f.seq);
         return;
@@ -354,6 +366,31 @@ export function createRunStore(runId: string, fetchToken: () => Promise<TokenRes
     },
     dismissError() {
       s.lastError = null;
+    },
+    setFeedback(list: FeedbackView[]) {
+      s.feedback = list;
+    },
+    upsertFeedback(f: FeedbackView) {
+      upsert(s.feedback, f);
+    },
+    removeFeedback(id: string) {
+      s.feedback = s.feedback.filter((f) => f.id !== id);
+    },
+    upsertFeature(f: FeatureView) {
+      upsert(s.features, f);
+    },
+    setDeliveries(list: DeliveryView[]) {
+      s.deliveries = list;
+    },
+    /** The newest frame as a JPEG blob (null before the first frame). */
+    currentFrame(): Blob | null {
+      return lastJpeg ? new Blob([lastJpeg as Uint8Array<ArrayBuffer>], { type: 'image/jpeg' }) : null;
+    },
+    /** Milliseconds since the current scenario started (≈ position in its recording). */
+    videoOffsetMs(): number | null {
+      const id = s.currentScenarioId;
+      const t = id ? scenarioStart.get(id) : undefined;
+      return t ? Math.max(0, Date.now() - t) : null;
     },
   };
   return store;

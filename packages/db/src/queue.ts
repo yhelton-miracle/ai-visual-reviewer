@@ -8,7 +8,7 @@ export interface Queue {
   send(
     name: JobName,
     data: object,
-    opts?: { singletonKey?: string; retryLimit?: number },
+    opts?: { singletonKey?: string; retryLimit?: number; retryDelay?: number; retryBackoff?: boolean },
   ): Promise<string | null>;
   /** One job at a time per worker process (a run owns a browser). */
   work(name: JobName, handler: (data: unknown, signal: AbortSignal) => Promise<void>): Promise<string>;
@@ -40,6 +40,8 @@ export async function startQueue(databaseUrl: string, onError?: (e: Error) => vo
     send: (name, data, opts = {}) =>
       boss.send(name, data, {
         retryLimit: opts.retryLimit ?? 0,
+        ...(opts.retryDelay ? { retryDelay: opts.retryDelay } : {}),
+        ...(opts.retryBackoff ? { retryBackoff: true, retryDelayMax: 600 } : {}),
         ...(opts.singletonKey ? { singletonKey: opts.singletonKey } : {}),
       }),
     work: (name, handler) =>

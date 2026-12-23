@@ -1,17 +1,10 @@
-import { error } from '@sveltejs/kit';
-import { orchestrator, OrchestratorError } from '#lib/server/orchestrator.ts';
-import { repoRole } from '#lib/server/permissions.ts';
+import { orchestrator } from '#lib/server/orchestrator.ts';
+import { runAccess } from '#lib/server/guard.ts';
 import type { PageServerLoad } from './$types';
 
-export const load: PageServerLoad = async ({ params, locals }) => {
-  try {
-    const { run, error: runError } = await orchestrator.getRun(params.id);
-    const role = await repoRole(locals.user!, run.repo, locals.accessToken);
-    if (!role) error(403, 'You do not have access to this repository.');
-    return { run, runError, role };
-  } catch (e) {
-    if (e instanceof OrchestratorError)
-      error(e.status === 404 ? 404 : 502, e.status === 404 ? 'Run not found' : e.message);
-    throw e;
-  }
+export const load: PageServerLoad = async (event) => {
+  const { run, runError, role, review } = await runAccess(event, event.params.id);
+  // Feedback written so far (the WebSocket only carries changes).
+  const feedback = await orchestrator.listFeedback(run.id).catch(() => []);
+  return { run, runError, role, review, feedback };
 };

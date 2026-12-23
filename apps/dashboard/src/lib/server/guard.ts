@@ -17,11 +17,11 @@ export async function runAccess(event: RequestEvent, id: string, need: ViewerRol
   const user = event.locals.user;
   if (!user) error(401, 'unauthorized');
   try {
-    const { run, meta, error: runError } = await orchestrator.getRun(id);
+    const { run, meta, review, error: runError } = await orchestrator.getRun(id);
     const role = await repoRole(user, run.repo, event.locals.accessToken);
     if (!role || (need === 'reviewer' && role !== 'reviewer'))
       error(403, 'You do not have access to this run.');
-    return { run, meta, runError, role, user };
+    return { run, meta, review: review ?? {}, runError, role, user };
   } catch (e) {
     if (e instanceof OrchestratorError)
       error(e.status === 404 ? 404 : 502, e.status === 404 ? 'Run not found' : e.message);

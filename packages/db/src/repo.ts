@@ -44,6 +44,10 @@ export async function upsertRepo(
   return row!;
 }
 
+export async function listRepos(db: Db): Promise<RepoRow[]> {
+  return db.select().from(s.repos).orderBy(asc(s.repos.owner), asc(s.repos.name));
+}
+
 export async function getRepo(db: Db, id: string): Promise<RepoRow | undefined> {
   return db.query.repos.findFirst({ where: eq(s.repos.id, id) });
 }
@@ -316,6 +320,51 @@ export async function latestSubmission(db: Db, runId: string) {
     where: eq(s.submissions.runId, runId),
     orderBy: desc(s.submissions.version),
   });
+}
+
+/** Inserts the immutable submission (version = previous + 1) and its delivery rows in one transaction. */
+export async function createSubmission(
+  db: Db,
+  v: { runId: string; submittedBy: string; overallComment: string | null; payload: unknown },
+  targets: {
+    target: DeliveryRow['target'];
+    targetRef: string;
+    externalData?: s.DeliveryExternal;
+    externalId?: string | null;
+    externalUrl?: string | null;
+    status?: DeliveryRow['status'];
+    lastError?: string | null;
+  }[],
+): Promise<{ submission: SubmissionRow; deliveries: DeliveryRow[] }> {
+  return db.transaction(async (tx) => {
+    const [prev] = await tx
+      .select({ v: max(s.submissions.version) })
+      .from(s.submissions)
+      .where(eq(s.submissions.runId, v.runId));
+    const [submission] = await tx
+      .insert(s.submissions)
+      .values({ ...v, version: (prev?.v ?? 0) + 1 })
+      .returning();
+    const deliveries = targets.length
+      ? await tx
+          .insert(s.deliveries)
+          .values(targets.map((t) => ({ ...t, submissionId: submission!.id })))
+          .returning()
+      : [];
+    return { submission: submission!, deliveries };
+  });
+}
+
+export async function getSubmission(db: Db, id: string) {
+  return db.query.submissions.findFirst({ where: eq(s.submissions.id, id) });
+}
+
+export async function getDelivery(db: Db, id: string) {
+  return db.query.deliveries.findFirst({ where: eq(s.deliveries.id, id) });
+}
+
+export async function getFeedback(db: Db, id: string) {
+  return db.query.feedback.findFirst({ where: eq(s.feedback.id, id) });
 }
 
 export async function listDeliveries(db: Db, submissionId: string): Promise<DeliveryRow[]> {

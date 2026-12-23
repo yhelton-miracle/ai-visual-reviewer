@@ -59,6 +59,15 @@
           <a href="/" class={['btn-ghost h-8 px-3', { 'bg-surface-3 text-text': page.url.pathname === '/' }]}>
             {m.nav_runs()}
           </a>
+          <a
+            href="/settings"
+            class={[
+              'btn-ghost h-8 px-3',
+              { 'bg-surface-3 text-text': page.url.pathname.startsWith('/settings') },
+            ]}
+          >
+            {m.nav_settings()}
+          </a>
         </nav>
         <div class="ml-auto flex items-center gap-2">
           <button

@@ -19,7 +19,7 @@
     actions,
   }: {
     feature: PlanFeature;
-    scenarios: PlanScenario[];
+    scenarios: Pick<PlanScenario, 'id' | 'title' | 'risk'>[];
     index: number;
     total: number;
     minutes: number;

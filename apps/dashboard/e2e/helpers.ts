@@ -7,6 +7,7 @@ const WORKER = fileURLToPath(new URL('../../worker', import.meta.url));
 /** Starts a dashboard-mode worker on the demo plan; resolves with its run id. */
 export async function startDevRun(
   extra: string[] = [],
+  opts: { guided?: boolean; speed?: number; url?: string } = {},
 ): Promise<{ runId: string; proc: ChildProcess; output: () => string }> {
   const proc = spawn(
     'node',
@@ -14,7 +15,7 @@ export async function startDevRun(
       '--env-file=../../.env',
       'src/dev-run.ts',
       '--url',
-      'http://localhost:5174',
+      opts.url ?? 'http://localhost:5174',
       '--plan',
       'fixtures/demo-plan.json',
       '--scripted',
@@ -25,9 +26,9 @@ export async function startDevRun(
       'TEST_USER_EMAIL=demo@example.com',
       '--secret',
       'TEST_USER_PASSWORD=demo1234',
-      '--continuous',
+      ...(opts.guided ? [] : ['--continuous']),
       '--speed',
-      '0',
+      String(opts.speed ?? 0),
       ...extra,
     ],
     { cwd: WORKER, stdio: ['ignore', 'pipe', 'pipe'] },

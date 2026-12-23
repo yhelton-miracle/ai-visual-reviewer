@@ -4,7 +4,7 @@ import cors from '@fastify/cors';
 import websocket from '@fastify/websocket';
 import { z } from 'zod';
 import { appendEvent, getRepo, getRun, listRuns, type Db } from '@air/db';
-import { RunStatus, ViewerRole, type OrchestratorEnv } from '@air/shared';
+import { RunStatus, ViewerRole, type AiReviewConfig, type OrchestratorEnv } from '@air/shared';
 import {
   JwtError,
   signJwt,
@@ -22,6 +22,9 @@ export { toRunSummary } from './summary.ts';
 import { planRoutes, publicApiRoutes } from './api.ts';
 import { webhookRoutes } from './github/webhooks.ts';
 import type { TriggerDeps } from './github/triggers.ts';
+import type { Integrations } from './review/integrations.ts';
+import { reviewRoutes } from './review/routes.ts';
+import { settingsRoutes } from './review/settings.ts';
 
 export interface AppDeps {
   env: Pick<
@@ -39,6 +42,7 @@ export interface AppDeps {
   queue?: Queue | null;
   storage?: Storage | null;
   hub?: Hub;
+  integrations?: Integrations;
   logger?: boolean;
 }
 
@@ -169,6 +173,7 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; h
         return {
           run: toRunSummary(run, repo),
           meta: run.meta,
+          review: (run.config as AiReviewConfig).review,
           error: run.error,
           live: hub.stats(run.id),
           snapshot: hub.snapshot(run.id),
@@ -183,6 +188,19 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; h
         dashboardUrl: env.DASHBOARD_URL,
         log: app.log,
       });
+      const integrations = deps.integrations ?? { slack: null, clickup: null };
+      reviewRoutes(internal, {
+        db,
+        storage: deps.storage ?? null,
+        queue: deps.queue ?? null,
+        gh: deps.gh ?? null,
+        integrations,
+        githubAvailable: !!deps.gh,
+        dashboardUrl: env.DASHBOARD_URL,
+        broadcast: (runId, body) => hub.toViewers(runId, body),
+        log: app.log,
+      });
+      settingsRoutes(internal, { db, integrations, githubAvailable: !!deps.gh });
     },
     { prefix: '/internal' },
   );

@@ -1,4 +1,4 @@
-import { getRepo, getRun, listFeatures, listScenarios, type Db } from '@air/db';
+import { getRepo, getRun, latestSubmission, listFeatures, listScenarios, type Db } from '@air/db';
 import { checkConclusion, latestAttempts, type AiReviewConfig } from '@air/shared';
 import { renderRunSummary, updateCheckRun, upsertMarkerComment, type GithubApp } from './index.ts';
 
@@ -18,6 +18,8 @@ export async function publishRunSummary(
     const run = await getRun(db, runId);
     const repo = run && (await getRepo(db, run.repoId));
     if (!run || !repo?.installationId) return;
+    // Once a review is submitted, the submission owns the check conclusion and the marker comment.
+    if (await latestSubmission(db, runId)) return;
     const [features, scenarios] = await Promise.all([listFeatures(db, runId), listScenarios(db, runId)]);
     const featureTitle = new Map(features.map((f) => [f.id, f.title]));
     const latest = latestAttempts(scenarios).sort((a, b) => a.ord - b.ord);

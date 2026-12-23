@@ -242,7 +242,7 @@
   {/if}
 
   {#each groups as g (g.id)}
-    <section class="mt-6">
+    <section class="mt-6 scroll-mt-20" id="feature-{g.id}">
       <h2 class="mb-2 flex items-center gap-2 text-sm font-semibold">
         <ListChecks class="h-4 w-4 text-brand" />{g.title}
       </h2>
