@@ -454,3 +454,45 @@ Non-obvious choices made while implementing `IMPLEMENTATION_PLAN.md`, newest las
   3. Check and start: a preflight shows the AI and preview status, then the run starts and lands on the plan
      approval page. Nothing executes before the plan is approved, as in phase 6.
   - `/runs/new?repo=&pr=` deep-links from the repo page's "Test this PR".
+
+### 9.5 Multiple AI providers
+
+- **One translating adapter, not a provider-neutral rewrite.**
+  - The agent keeps building Anthropic-shaped requests. `OpenAiCompatClient` (behind the same `LlmClient`
+    seam) translates them to `/chat/completions` and the answer back.
+  - So the planner, executor, secret redaction, the scripted test client and every existing test are
+    unchanged.
+  - It serves OpenAI, Gemini (through Google's OpenAI-compatible endpoint) and OpenRouter. It uses plain
+    `fetch`, with no extra SDKs and no OpenAI-compatibility layer in front of Claude: Claude still goes
+    through the Anthropic SDK.
+- **How requests translate:**
+  - `tool_result` blocks become `tool` messages. Screenshots inside them move to a user message right
+    after, because `tool` messages cannot carry images on most providers.
+  - Thinking blocks, `cache_control`, betas, refusal fallbacks and context editing are dropped.
+  - `output_config.format` becomes `response_format: json_schema` with `strict: false` (OpenAI's strict
+    mode requires every property to be required).
+  - Output tokens are clamped to `meta.maxOutputTokens`, default 8192, because Claude-sized requests (32k)
+    are rejected by many models. OpenAI gets `max_completion_tokens`, the others `max_tokens`.
+- **Context editing on the client side.** There is no server-side `clear_tool_uses` outside Anthropic. Above
+  ~160k characters the adapter replaces tool results older than the newest 4 with a stub, and also old
+  screenshots. `check`, `finish_scenario` and `ask_human` results are always kept.
+- **Response mapping:**
+  - `length` maps to `max_tokens`; `content_filter` or a `refusal` field maps to `refusal`.
+  - Unparseable tool arguments become `{}`, so the tool's zod error goes back to the model.
+  - Retries cover 408/409/429/5xx with `retry-after`.
+- **Credentials and models per run** (`makeLlmResolver`):
+  - Workspace repos use their AI connection (repo override, then primary, then newest).
+  - The operator's `ANTHROPIC_API_KEY` is used only for legacy repos, or for workspace repos when
+    `PLATFORM_FALLBACK_CREDENTIALS=true`, which the worker now reads too.
+  - Non-Claude connections must have models picked. If only a planner model is picked, the executor
+    reuses it.
+  - The preflight refuses with `no_models` before a run is created, and the worker fails a run whose
+    connection disappeared, with a clear message.
+  - The run's meta records `aiProvider` and `plannerModel`.
+- **Costs:** `MODEL_PRICES` only knows Claude. Other models are costed at the conservative fallback rate, so
+  `limits.maxCostUsd` errs on the side of stopping early.
+- **Codex:** OpenAI models offered only through the Responses API (some `codex` variants) will fail on
+  `/chat/completions` with a provider error that is shown on the run. Pick a chat-capable model. A Responses
+  adapter can be added behind the same seam if that becomes common.
+- **The base URL is always the catalogue's, never user-configurable.** A user-set base URL would let a
+  workspace make the worker POST to internal hosts (SSRF).

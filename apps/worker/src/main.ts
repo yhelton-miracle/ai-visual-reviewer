@@ -9,6 +9,7 @@ import { ScriptedLlmClient } from './llm/scripted.ts';
 import { runExecuteJob, runPlanJob, type JobDeps } from './jobs.ts';
 import { runSpecsJob } from './specgen/job.ts';
 import { makeGitAccess } from './git.ts';
+import { makeLlmResolver } from './llm/resolve.ts';
 
 const env = loadEnv(WorkerEnv);
 const log = pino({ level: env.LOG_LEVEL, name: 'worker' });
@@ -34,6 +35,23 @@ const deps: JobDeps = {
   plannerModel: env.PLANNER_MODEL,
   executorModel: env.EXECUTOR_MODEL,
   serverFeatures: !env.LLM_SCRIPT,
+  // A scripted LLM drives every run in dev/CI; otherwise each run uses its workspace's AI connection.
+  ...(env.LLM_SCRIPT
+    ? {}
+    : {
+        llmFor: makeLlmResolver({
+          db: handle.db,
+          secretsKey: env.SECRETS_ENCRYPTION_KEY,
+          platform: {
+            llm,
+            plannerModel: env.PLANNER_MODEL,
+            executorModel: env.EXECUTOR_MODEL,
+            serverFeatures: true,
+            provider: 'platform',
+          },
+          platformFallback: env.PLATFORM_FALLBACK_CREDENTIALS === true,
+        }),
+      }),
   orchestratorUrl: env.ORCHESTRATOR_URL,
   workerSecret: env.WORKER_SHARED_SECRET,
   secretsKey: env.SECRETS_ENCRYPTION_KEY,

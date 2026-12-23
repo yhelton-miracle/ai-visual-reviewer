@@ -228,7 +228,13 @@ export const Preflight = z.object({
   previewUrl: z.string().nullable(),
   previewSource: z.string().nullable(),
   warnings: z.array(z.string()),
-  ai: z.object({ ready: z.boolean(), provider: z.string().nullable(), source: z.string().nullable() }),
+  ai: z.object({
+    ready: z.boolean(),
+    provider: z.string().nullable(),
+    source: z.string().nullable(),
+    model: z.string().nullable().default(null),
+    problem: z.string().nullable().default(null),
+  }),
   access: z.enum(['app', 'token']),
 });
 export type Preflight = z.infer<typeof Preflight>;

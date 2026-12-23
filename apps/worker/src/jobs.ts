@@ -24,6 +24,7 @@ import { JOB_NAMES, type AiReviewConfig, type Plan, type RunStatus } from '@air/
 import { signJwt, WORKER_TOKEN_TTL_SEC } from '@air/shared/jwt';
 import { planChange } from './agent/planner.ts';
 import type { LlmClient } from './llm/types.ts';
+import type { LlmResolver, RunLlm } from './llm/resolve.ts';
 import { checkout, type Checkout } from './repo/checkout.ts';
 import { buildDiffContext } from './repo/diff.ts';
 import { DbRecorder } from './run/db-recorder.ts';
@@ -43,6 +44,8 @@ export interface JobDeps {
   executorModel: string;
   /** Beta server features (fallbacks, context editing); off with the scripted client. */
   serverFeatures: boolean;
+  /** Phase 9.5: per-repo provider, key and models. Without it every run uses `llm` and the env models. */
+  llmFor?: LlmResolver;
   orchestratorUrl: string;
   workerSecret: string;
   secretsKey: string;
@@ -100,6 +103,18 @@ async function syncCheck(d: JobDeps, run: RunRow, repo: RepoRow, status: RunStat
   }
 }
 
+/** The model client for one run: the repo's workspace connection, else the env-configured client. */
+export async function runLlm(d: JobDeps, repo: RepoRow): Promise<RunLlm> {
+  if (d.llmFor) return d.llmFor(repo);
+  return {
+    llm: d.llm,
+    plannerModel: d.plannerModel,
+    executorModel: d.executorModel,
+    serverFeatures: d.serverFeatures,
+    provider: 'env',
+  };
+}
+
 async function load(d: JobDeps, runId: string) {
   const run = await getRun(d.db, runId);
   const repo = run && (await getRepo(d.db, run.repoId));
@@ -132,8 +147,9 @@ export async function runPlanJob(d: JobDeps, runId: string, signal?: AbortSignal
       exclude: config.paths.exclude,
     });
     const meta = run.meta;
+    const ai = await runLlm(d, repo);
     const result = await planChange(
-      d.llm,
+      ai.llm,
       {
         config,
         diff,
@@ -142,7 +158,7 @@ export async function runPlanJob(d: JobDeps, runId: string, signal?: AbortSignal
         prBody: meta.prBody,
         taskIds: meta.clickupTaskIds ?? [],
       },
-      { model: d.plannerModel, serverFeatures: d.serverFeatures, ...(signal ? { signal } : {}) },
+      { model: ai.plannerModel, serverFeatures: ai.serverFeatures, ...(signal ? { signal } : {}) },
     );
     await addRunUsage(d.db, runId, result.tokensIn, result.tokensOut, result.cost);
     await savePlan(d.db, runId, result.plan, 'ai');
@@ -155,6 +171,8 @@ export async function runPlanJob(d: JobDeps, runId: string, signal?: AbortSignal
         routeHints: diff.routeHints,
         truncatedFiles: diff.truncatedFiles,
         planSummary: result.plan.summary,
+        aiProvider: ai.provider,
+        plannerModel: ai.plannerModel,
       },
     });
     const featureCount = result.plan.features.length;
@@ -199,6 +217,15 @@ export async function runExecuteJob(d: JobDeps, runId: string, signal?: AbortSig
     return 'failed';
   }
   const plan = planRow.plan as Plan;
+  let ai: RunLlm;
+  try {
+    ai = await runLlm(d, repo);
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    await setRunStatus(d.db, runId, 'failed', { error: msg });
+    await syncCheck(d, run, repo, 'failed', msg);
+    return 'failed';
+  }
   const secrets = await loadRepoSecrets(d.db, repo.id, d.secretsKey);
 
   let co: Checkout | null = null;
@@ -244,12 +271,12 @@ export async function runExecuteJob(d: JobDeps, runId: string, signal?: AbortSig
       plan,
       previewUrl: run.previewUrl,
       recorder,
-      llm: d.llm,
-      model: d.executorModel,
+      llm: ai.llm,
+      model: ai.executorModel,
       headless: d.headless,
       secrets,
       ...(setupScriptPath ? { setupScriptPath } : {}),
-      serverFeatures: d.serverFeatures,
+      serverFeatures: ai.serverFeatures,
       sinks: [statusSink],
       ...(run.meta.fromFeatureId ? { fromFeatureId: run.meta.fromFeatureId } : {}),
       ...(signal ? { signal } : {}),

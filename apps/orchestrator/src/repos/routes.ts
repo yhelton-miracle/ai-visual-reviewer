@@ -31,7 +31,7 @@ import {
   type GitAccessResolver,
   type GithubApp,
 } from '@air/github';
-import { extractTaskIds, globMatch, previewUrlDenied } from '@air/shared';
+import { AI_PROVIDERS, extractTaskIds, globMatch, previewUrlDenied, type AiProviderKind } from '@air/shared';
 import { actor, guard } from '../tenancy/routes.ts';
 import { loadConfig, openStatus, startWithPreview, type TriggerDeps } from '../github/triggers.ts';
 import { toRunSummary } from '../summary.ts';
@@ -312,9 +312,7 @@ export function repoRoutes(internal: FastifyInstance, d: RepoRouteDeps) {
         previewUrl: t.previewUrl ?? detected?.url ?? null,
         previewSource: t.previewUrl ? 'manual' : (detected?.source ?? null),
         warnings,
-        ai: ai
-          ? { ready: true, provider: ai.kind, source: ai.source }
-          : { ready: d.platformFallback, provider: d.platformFallback ? 'platform' : null, source: null },
+        ai: aiView(ai, d.platformFallback),
         access: access.via,
       },
     };
@@ -337,8 +335,11 @@ export function repoRoutes(internal: FastifyInstance, d: RepoRouteDeps) {
       const pf = await preflight(u.id, b.data);
       if (!pf.view.ai.ready)
         return reply.code(409).send({
-          error: 'Connect an AI provider in workspace settings → Connections first.',
-          code: 'no_ai',
+          error:
+            pf.view.ai.problem === 'no_models'
+              ? 'Pick a planner and executor model for the AI connection (workspace settings → Connections).'
+              : 'Connect an AI provider in workspace settings → Connections first.',
+          code: pf.view.ai.problem ?? 'no_ai',
         });
       const previewUrl = pf.view.previewUrl;
       if (!previewUrl)
@@ -385,4 +386,30 @@ export function repoRoutes(internal: FastifyInstance, d: RepoRouteDeps) {
       return reply.code(201).send({ runId: run.id });
     });
   });
+}
+
+/** What the wizard shows about the AI side. Non-Claude connections need models picked (no safe defaults). */
+function aiView(
+  ai: { kind: string; source: string; meta: Record<string, unknown> } | null,
+  platformFallback: boolean,
+) {
+  if (!ai)
+    return {
+      ready: platformFallback,
+      provider: platformFallback ? 'platform' : null,
+      source: null,
+      model: null,
+      problem: platformFallback ? null : 'no_ai',
+    };
+  const info = AI_PROVIDERS[ai.kind as AiProviderKind];
+  const pick = (v: unknown) => (typeof v === 'string' && v ? v : null);
+  const planner = pick(ai.meta.plannerModel) ?? info?.defaultModels?.planner ?? null;
+  const executor = pick(ai.meta.executorModel) ?? info?.defaultModels?.executor ?? planner;
+  return {
+    ready: Boolean(planner && executor),
+    provider: info?.label ?? ai.kind,
+    source: ai.source,
+    model: executor,
+    problem: planner && executor ? null : 'no_models',
+  };
 }

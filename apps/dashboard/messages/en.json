@@ -555,5 +555,6 @@
   "new_run_how": "What happens next",
   "new_run_how_1": "The AI reads the diff and proposes features and scenarios.",
   "new_run_how_2": "You review and approve the plan.",
-  "new_run_how_3": "Watch the browser live, steer it, then submit your review."
+  "new_run_how_3": "Watch the browser live, steer it, then submit your review.",
+  "new_run_ai_models": "Pick models for your AI connection"
 }

@@ -41,7 +41,13 @@
     previewUrl: string | null;
     previewSource: string | null;
     warnings: string[];
-    ai: { ready: boolean; provider: string | null; source: string | null };
+    ai: {
+      ready: boolean;
+      provider: string | null;
+      source: string | null;
+      model: string | null;
+      problem: string | null;
+    };
     access: 'app' | 'token';
   };
 
@@ -361,10 +367,13 @@
             {#if pre.ai.ready}
               <span class="flex items-center gap-1 text-pass">
                 <CircleCheck class="h-4 w-4" />{pre.ai.provider}{pre.ai.source === 'repo' ? ' (repo)' : ''}
+                {#if pre.ai.model}<span class="chip font-mono text-[11px]">{pre.ai.model}</span>{/if}
               </span>
             {:else}
               <span class="flex items-center gap-2 text-fail">
-                <CircleAlert class="h-4 w-4" />{m.new_run_ai_missing()}
+                <CircleAlert class="h-4 w-4" />{pre.ai.problem === 'no_models'
+                  ? m.new_run_ai_models()
+                  : m.new_run_ai_missing()}
                 <a class="underline" href={`/workspaces/${repo.workspaceId}/connections`}>
                   {m.new_run_connect_ai()}
                 </a>

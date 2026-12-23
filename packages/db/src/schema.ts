@@ -247,6 +247,9 @@ export interface RunMeta {
   baseBranch?: string;
   /** Planner's summary of the diff (shown on the plan page). */
   planSummary?: string;
+  /** Phase 9.5: which provider/model planned the run (`env` = the operator key). */
+  aiProvider?: string;
+  plannerModel?: string;
   /** Files whose diffs were cut to fit the planner's budget. */
   truncatedFiles?: string[];
   /** Phase 7 "Generate regression specs" progress. */

@@ -66,6 +66,8 @@ export const WorkerEnv = z.object({
   ...s3,
   ...github,
   ANTHROPIC_API_KEY: z.string().optional(),
+  /** Phase 9.5: lend the env key to workspace repos without an AI connection (off by default). */
+  PLATFORM_FALLBACK_CREDENTIALS: bool,
   PLANNER_MODEL: z.string().default('claude-opus-5-5'),
   EXECUTOR_MODEL: z.string().default('claude-sonnet-5-5'),
   ORCHESTRATOR_URL: z.string().url(),
