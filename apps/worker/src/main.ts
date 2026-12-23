@@ -1,12 +1,13 @@
-// Worker process (§4): consumes plan_run and execute_run from pg-boss, one job at a time per process.
+// Worker process (§4): consumes plan_run, execute_run and generate_specs from pg-boss, one job at a time per process.
 import { createServer } from 'node:http';
 import pino from 'pino';
-import { createDb, startQueue, storageFromEnv } from '@air/db';
+import { createDb, getRepo, startQueue, storageFromEnv } from '@air/db';
 import { GithubApp } from '@air/github';
 import { JOB_NAMES, loadEnv, RunJob, WorkerEnv } from '@air/shared';
 import { AnthropicLlmClient } from './llm/anthropic.ts';
 import { ScriptedLlmClient } from './llm/scripted.ts';
 import { runExecuteJob, runPlanJob, type JobDeps } from './jobs.ts';
+import { runSpecsJob } from './specgen/job.ts';
 
 const env = loadEnv(WorkerEnv);
 const log = pino({ level: env.LOG_LEVEL, name: 'worker' });
@@ -58,6 +59,23 @@ await queue.work(
 await queue.work(
   JOB_NAMES.executeRun,
   wrap('execute_run', (id, s) => runExecuteJob(deps, id, s)),
+);
+
+await queue.work(
+  JOB_NAMES.generateSpecs,
+  wrap('generate_specs', (id) =>
+    runSpecsJob(deps, id, {
+      // Dev-run repos have no checkout: let a local setup script stand in (never in production).
+      ...(env.DEV_SETUP_SCRIPT && env.NODE_ENV !== 'production'
+        ? {
+            resolveSetup: async (run) => {
+              const repo = await getRepo(deps.db, run.repoId);
+              return repo?.owner === 'local' ? { path: env.DEV_SETUP_SCRIPT } : {};
+            },
+          }
+        : {}),
+    }),
+  ),
 );
 
 const health = createServer((req, res) => {

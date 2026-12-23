@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { eligibleForSpecs } from '../src/specs.ts';
 import {
   escapeGithub,
   escapeSlack,
@@ -141,5 +142,37 @@ describe('review renderers', () => {
     expect(only).not.toContain('Settings');
     expect(only).not.toMatch(/@alice/);
     expect(only).toMatchSnapshot();
+  });
+});
+
+describe('eligibleForSpecs', () => {
+  it('keeps the latest attempt approved by a human', () => {
+    const sc = (
+      planScenarioId: string,
+      attempt: number,
+      status: string,
+      humanVerdict: string | null,
+      featureId = 'f1',
+    ) => ({
+      planScenarioId,
+      attempt,
+      status,
+      humanVerdict,
+      featureId,
+    });
+    const out = eligibleForSpecs(
+      [
+        sc('a', 1, 'failed', null),
+        sc('a', 2, 'passed', null),
+        sc('b', 1, 'passed', 'fail'),
+        sc('c', 1, 'failed', 'pass', 'f2'),
+        sc('d', 1, 'passed', null, 'f2'),
+      ],
+      new Map([
+        ['f1', 'accepted'],
+        ['f2', 'changes_requested'],
+      ]),
+    );
+    expect(out.map((s) => `${s.planScenarioId}${s.attempt}`)).toEqual(['a2', 'c1']);
   });
 });

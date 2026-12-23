@@ -25,6 +25,7 @@ import {
   FeedbackSource,
   FeedbackState,
   HumanVerdict,
+  type SpecsState,
   PlanSource,
   Risk,
   RunStatus,
@@ -119,6 +120,8 @@ export interface RunMeta {
   planSummary?: string;
   /** Files whose diffs were cut to fit the planner's budget. */
   truncatedFiles?: string[];
+  /** Phase 7 "Generate regression specs" progress. */
+  specs?: SpecsState;
 }
 
 export const runs = pgTable(

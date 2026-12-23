@@ -17,6 +17,7 @@
   import Mascot from '#lib/components/Mascot.svelte';
   import StatusBadge from '#lib/components/StatusBadge.svelte';
   import ScenarioReport from '#lib/components/report/ScenarioReport.svelte';
+  import SpecsPanel from '#lib/components/report/SpecsPanel.svelte';
   import { compact, duration, money } from '#lib/ui/format.ts';
   import type { PageProps } from './$types';
 
@@ -205,6 +206,13 @@
       {/each}
     </div>
   {/if}
+
+  <SpecsPanel
+    runId={r.run.id}
+    initial={data.specs}
+    {canEdit}
+    finished={r.run.status === 'awaiting_review' || r.run.status === 'completed'}
+  />
 
   <!-- toolbar -->
   <div class="mt-4 flex flex-wrap items-center gap-2">

@@ -25,6 +25,7 @@ import type { TriggerDeps } from './github/triggers.ts';
 import type { Integrations } from './review/integrations.ts';
 import { reviewRoutes } from './review/routes.ts';
 import { settingsRoutes } from './review/settings.ts';
+import { specsRoutes } from './specs/routes.ts';
 
 export interface AppDeps {
   env: Pick<
@@ -201,6 +202,7 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; h
         log: app.log,
       });
       settingsRoutes(internal, { db, integrations, githubAvailable: !!deps.gh });
+      specsRoutes(internal, { db, queue: deps.queue ?? null });
     },
     { prefix: '/internal' },
   );

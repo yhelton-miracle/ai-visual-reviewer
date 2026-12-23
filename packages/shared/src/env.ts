@@ -67,6 +67,8 @@ export const WorkerEnv = z.object({
   DASHBOARD_URL: z.string().url().default('http://localhost:5180'),
   /** Dev/CI: replay a scripted LLM file instead of calling the API. */
   LLM_SCRIPT: z.string().optional(),
+  /** Dev only (ignored in production): auth setup script for `local/*` dev-run repos when verifying specs. */
+  DEV_SETUP_SCRIPT: z.string().optional(),
 });
 export type WorkerEnv = z.infer<typeof WorkerEnv>;
 

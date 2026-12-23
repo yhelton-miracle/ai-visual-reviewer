@@ -228,3 +228,50 @@ Non-obvious choices made while implementing `IMPLEMENTATION_PLAN.md`, newest las
   - a confetti + mascot celebration on the first submit;
   - `/settings/repos/[id]` with **Test connection** (Slack `auth.test` plus channel membership, ClickUp
     `GET /team`).
+
+## Phase 7 — Regression specs from approved runs
+
+- **Which scenarios become specs.** We take the latest attempt of each plan scenario. A scenario qualifies
+  when a human marked it `pass`, or when the AI passed it inside a feature the reviewer **accepted**: guided
+  review records approval per feature, not per scenario. An explicit `fail` always excludes it. The rule is
+  `eligibleForSpecs` in `@air/shared`, used by both the orchestrator (count and 422) and the worker.
+- **Codegen is deterministic and never calls the LLM.** Every line comes from a stored action:
+  - the action's `locator` string is used only if it matches a `page.getBy…(`/`page.locator(` allowlist;
+    anything else becomes a TODO, never code;
+  - values are JSON-quoted;
+  - `fill_secret` becomes `process.env.NAME!` (names are checked against `UPPER_SNAKE`);
+  - only `check`s that passed are emitted;
+  - rejected and failed actions are dropped;
+  - a run of takeover actions becomes one `// TODO: human performed manual steps here`.
+  The optional "LLM polish pass" from the plan is **not implemented**. Deterministic output is reviewable and
+  stable, and a polish pass would need its own re-verify loop. It can be added later behind a flag.
+- **Hydration waits.** SSR apps reset inputs that are filled before hydration. We saw this on the demo:
+  `edit-note` failed while the run itself passed, because the agent settles after every action. Mutating
+  actions now record `result: { urlBefore, urlAfter }`, and codegen emits
+  `await page.waitForLoadState('networkidle')` after a `goto` or after any step that changed the URL during
+  the run.
+- **Verification uses Playwright Test, not our own runner.** The worker writes the specs into a scratch dir
+  inside the worker package (`apps/worker/.specgen/`, gitignored), so `@playwright/test` resolves. It writes a
+  JSON config (baseURL = preview, one worker, JSON reporter) and runs the CLI in a child process.
+  - The preview is primed exactly like a run (`BrowserSession.start()`: visit the preview URL with its query
+    flags, then the auth setup script). The resulting `storageState` is passed to the tests, which is how
+    `?bug=1` and logins carry over.
+  - The child gets a minimal env plus the repo's secrets, and nothing else from the worker env.
+  - File names are prefixed with their plan order, because Playwright runs files alphabetically.
+- **Delivery opens a PR containing only the verified spec files.** It uses the git data API:
+  - a tree on top of the tested commit's tree, then a commit whose parent is the tested commit;
+  - a branch `ai-review/specs-<sha7>`, force-moved on regeneration;
+  - a PR into the tested branch, updated if one is already open.
+  The repo's `playwright.config.*` is never touched. If none exists, the PR body carries a suggested config
+  in a `<details>` block. Scenario titles are escaped with `escapeMd`. Without a GitHub App, the job still
+  stores the specs and reports `prSkipped`.
+- **Progress lives in `runs.meta.specs`** (`queued → generating → verifying → delivering → done|failed`), and
+  the report panel polls it every 2 s while work is in progress. A second request returns 409 while a job is
+  in flight, unless that job's state is older than 30 minutes (crashed worker). The job uses `retryLimit 0`:
+  re-running Playwright automatically is rarely what you want, and the button stays available.
+- **`DEV_SETUP_SCRIPT`** (worker, development only) supplies the auth setup script for `local/*` repos
+  created by `dev-run --persist`. Those repos have no checkout to read `auth.setupScript` from. It is ignored
+  when `NODE_ENV=production`.
+- **UI:** a "Regression specs" card on the report shows a pipeline stepper, verified/PR chips, and one row per
+  spec with step and TODO counts. Each row expands into a line-numbered, token-highlighted code view (plain
+  text spans, no `{@html}`) with copy and download buttons and the verify output when a spec failed.

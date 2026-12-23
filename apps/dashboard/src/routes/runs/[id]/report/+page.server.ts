@@ -4,6 +4,9 @@ import type { PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async (event) => {
   const { role } = await runAccess(event, event.params.id);
-  const report = await orchestrator.getReport(event.params.id);
-  return { report, role };
+  const [report, specs] = await Promise.all([
+    orchestrator.getReport(event.params.id),
+    orchestrator.specs(event.params.id).catch(() => null),
+  ]);
+  return { report, role, specs };
 };

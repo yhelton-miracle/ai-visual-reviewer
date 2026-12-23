@@ -6,6 +6,8 @@ import {
   Plan,
   ReviewPreview,
   ReviewState,
+  SpecsState,
+  SpecsView,
   RunReport,
   RunSnapshot,
   RunSummary,
@@ -157,6 +159,9 @@ export const orchestrator = {
     call(`${r(id)}/deliveries/${encodeURIComponent(did)}/retry`, DeliveryView, json('POST', { login })),
   resume: (id: string, featureId: string, login: string) =>
     call(`${r(id)}/resume`, z.object({ ok: z.boolean() }), json('POST', { featureId, login })),
+  specs: (id: string) => call(`${r(id)}/specs`, SpecsView),
+  generateSpecs: (id: string, login: string) =>
+    call(`${r(id)}/specs`, z.object({ state: SpecsState }), json('POST', { login })),
   listRepos: () =>
     call(
       '/repos',

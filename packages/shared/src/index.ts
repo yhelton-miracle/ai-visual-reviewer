@@ -8,3 +8,4 @@ export * from './util.ts';
 export * from './jsonschema.ts';
 export * from './report.ts';
 export * from './review/index.ts';
+export * from './specs.ts';

@@ -110,6 +110,11 @@ export class BrowserSession {
     }
   }
 
+  /** The primed storageState (cookies + origins), e.g. for a Playwright Test `use.storageState` file. */
+  primedStorageState() {
+    return this.storageState;
+  }
+
   async newScenarioPage(scenarioKey: string): Promise<ScenarioPage> {
     if (!this.browser) throw new Error('browser not started');
     const dir = join(this.root, scenarioKey);

@@ -306,6 +306,7 @@ export async function executeTool(ctx: ToolContext, name: string, rawInput: unkn
   const locator = el ? await stableLocator(sp.page, el).catch(() => null) : tool === 'navigate' ? null : null;
   await clearHighlight(sp.page);
   sp.blockedNavigation = null;
+  const urlBefore = sp.page.url();
 
   let ok = true;
   let error: string | null = null;
@@ -367,6 +368,8 @@ export async function executeTool(ctx: ToolContext, name: string, rawInput: unkn
     ok,
     error,
     locator,
+    // Lets spec generation wait for page loads where the run did (Phase 7).
+    result: { urlBefore: pathOf(urlBefore), urlAfter: pathOf(sp.page.url()) },
     shotBeforeKey: beforeKey,
     shotAfterKey: afterKey,
     startedAt,
@@ -386,6 +389,15 @@ export async function executeTool(ctx: ToolContext, name: string, rawInput: unkn
   return ok
     ? { kind: 'result', text: `ok\n\n${snap}` }
     : { kind: 'result', text: `Action failed: ${error}\n\n${snap}`, isError: true };
+}
+
+function pathOf(u: string): string {
+  try {
+    const x = new URL(u);
+    return x.pathname + x.search;
+  } catch {
+    return u;
+  }
 }
 
 async function executeReadTool(

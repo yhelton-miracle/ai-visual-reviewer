@@ -1,5 +1,11 @@
 import { generateKeyPairSync, createHmac } from 'node:crypto';
-import { COMMENT_MARKER, escapeMd, renderRunSummary, upsertMarkerComment } from '../src/index.ts';
+import {
+  COMMENT_MARKER,
+  escapeMd,
+  openSpecsPullRequest,
+  renderRunSummary,
+  upsertMarkerComment,
+} from '../src/index.ts';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
@@ -154,5 +160,98 @@ describe('PR summary', () => {
     expect(second.created).toBe(false);
     expect(calls.filter((c) => c.path === 'comment').map((c) => c.method)).toEqual(['POST', 'PATCH']);
     expect(String(calls[0]?.body)).toContain(COMMENT_MARKER);
+  });
+});
+
+describe('spec PRs (Phase 7)', () => {
+  it('commits only spec files on a fresh branch and opens a PR, then moves the branch on regeneration', async () => {
+    const seen: { method: string; path: string; body: unknown }[] = [];
+    let refExists = false;
+    let prOpen = false;
+    const rec = async (request: Request) =>
+      seen.push({ method: request.method, path: new URL(request.url).pathname, body: await request.json() });
+    server.use(
+      http.get(`${API}/repos/:o/:r/git/commits/:sha`, () =>
+        HttpResponse.json({ sha: 'head', tree: { sha: 'tree0' } }),
+      ),
+      http.post(`${API}/repos/:o/:r/git/trees`, async ({ request }) => {
+        await rec(request);
+        return HttpResponse.json({ sha: 'tree1' });
+      }),
+      http.post(`${API}/repos/:o/:r/git/commits`, async ({ request }) => {
+        await rec(request);
+        return HttpResponse.json({ sha: 'c1' });
+      }),
+      http.post(`${API}/repos/:o/:r/git/refs`, async ({ request }) => {
+        await rec(request);
+        if (refExists) return HttpResponse.json({ message: 'Reference already exists' }, { status: 422 });
+        refExists = true;
+        return HttpResponse.json({ ref: 'x' });
+      }),
+      http.patch(`${API}/repos/:o/:r/git/refs/*`, async ({ request }) => {
+        await rec(request);
+        return HttpResponse.json({ ref: 'x' });
+      }),
+      http.get(`${API}/repos/:o/:r/pulls`, () =>
+        HttpResponse.json(
+          prOpen
+            ? [
+                {
+                  number: 9,
+                  title: 't',
+                  body: '',
+                  base: { ref: 'feat', sha: 'b' },
+                  html_url: 'https://gh/pr/9',
+                },
+              ]
+            : [],
+        ),
+      ),
+      http.post(`${API}/repos/:o/:r/pulls`, async ({ request }) => {
+        await rec(request);
+        prOpen = true;
+        return HttpResponse.json({ number: 9, html_url: 'https://gh/pr/9' });
+      }),
+      http.patch(`${API}/repos/:o/:r/pulls/:n`, async ({ request }) => {
+        await rec(request);
+        return HttpResponse.json({ number: 9, html_url: 'https://gh/pr/9' });
+      }),
+    );
+    const octo = await gh.installation(5);
+    const input = {
+      owner: 'o',
+      repo: 'r',
+      baseBranch: 'feat',
+      headSha: 'head',
+      branch: 'ai-review/specs-abc1234',
+      files: [{ path: 'e2e/ai-generated/a.spec.ts', content: 'test()' }],
+      title: 'specs',
+      body: 'b',
+    };
+    expect((await openSpecsPullRequest(octo, input)).url).toBe('https://gh/pr/9');
+    const tree = seen.find((c) => c.path.endsWith('/git/trees'))!.body as {
+      base_tree: string;
+      tree: { path: string }[];
+    };
+    expect(tree.base_tree).toBe('tree0');
+    expect(tree.tree.map((t) => t.path)).toEqual(['e2e/ai-generated/a.spec.ts']);
+    expect(
+      (seen.find((c) => c.path.endsWith('/git/commits'))!.body as { parents: string[] }).parents,
+    ).toEqual(['head']);
+    expect(seen.find((c) => c.path.endsWith('/pulls'))!.body).toMatchObject({
+      head: input.branch,
+      base: 'feat',
+    });
+
+    seen.length = 0;
+    await openSpecsPullRequest(octo, input);
+    expect(seen.map((c) => `${c.method} ${decodeURIComponent(c.path).replace('/repos/o/r', '')}`)).toEqual([
+      'POST /git/trees',
+      'POST /git/commits',
+      'POST /git/refs',
+      'PATCH /git/refs/heads/ai-review/specs-abc1234',
+      'PATCH /pulls/9',
+    ]);
+    expect((seen[3]!.body as { force: boolean }).force).toBe(true);
   });
 });

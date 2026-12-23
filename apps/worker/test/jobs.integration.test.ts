@@ -11,10 +11,13 @@ import {
   materializePlan,
   savePlan,
   upsertRepo,
+  updateFeature,
+  listGeneratedSpecs,
 } from '@air/db';
 import { defaultConfig, Plan } from '@air/shared';
 import { runPlanJob, resolveInside, webBase, type JobDeps } from '../src/jobs.ts';
 import { ScriptedLlmClient } from '../src/llm/scripted.ts';
+import { runSpecsJob } from '../src/specgen/job.ts';
 import { DbRecorder } from '../src/run/db-recorder.ts';
 import { executeRun } from '../src/run/execute.ts';
 import type { RunController } from '../src/run/controller.ts';
@@ -127,6 +130,7 @@ describe('plan_run job', () => {
   });
 });
 
+let recordedRunId = '';
 describe('DbRecorder', () => {
   it('persists features, scenarios and actions as the run goes', async () => {
     const run = await newRun();
@@ -178,5 +182,35 @@ describe('DbRecorder', () => {
     const features = await listFeatures(h.db, run.id);
     expect(features.every((f) => f.status !== 'pending')).toBe(true);
     expect((await getRun(h.db, run.id))?.costUsd).toBeGreaterThan(0);
+    recordedRunId = run.id;
   }, 120_000);
+});
+
+describe('generate_specs job', () => {
+  it('turns accepted scenarios into verified specs (no PR without the GitHub App)', async () => {
+    const runId = recordedRunId;
+    expect(runId).not.toBe('');
+    for (const f of await listFeatures(h.db, runId))
+      await updateFeature(h.db, f.id, {
+        outcome: f.planFeatureId === 'settings' ? 'changes_requested' : 'accepted',
+      });
+    const state = await runSpecsJob(deps(new ScriptedLlmClient({ scenarios: {} })), runId, {
+      resolveSetup: async () => ({ path: DEMO_SETUP }),
+    });
+    expect(state).toMatchObject({
+      status: 'done',
+      total: 4,
+      verified: 4,
+      prSkipped: 'GitHub App not configured',
+    });
+    const specs = await listGeneratedSpecs(h.db, runId);
+    expect(specs.map((s) => s.planScenarioId)).toEqual([
+      'create-note',
+      'create-note-requires-title',
+      'edit-note',
+      'delete-note',
+    ]);
+    expect(specs.every((s) => s.verified && s.path.startsWith('e2e/ai-generated/'))).toBe(true);
+    expect((await getRun(h.db, runId))?.meta.specs?.status).toBe('done');
+  }, 180_000);
 });

@@ -27,6 +27,7 @@ export type FeedbackRow = typeof s.feedback.$inferSelect;
 export type DeliveryRow = typeof s.deliveries.$inferSelect;
 export type SubmissionRow = typeof s.submissions.$inferSelect;
 export type RepoRow = typeof s.repos.$inferSelect;
+export type GeneratedSpecRow = typeof s.generatedSpecs.$inferSelect;
 
 // ---------------- repos ----------------
 export async function upsertRepo(
@@ -523,4 +524,46 @@ export async function repoForApiToken(db: Db, token: string): Promise<RepoRow | 
     .where(eq(s.apiTokens.tokenHash, hashToken(token)))
     .returning({ repoId: s.apiTokens.repoId });
   return row ? getRepo(db, row.repoId) : undefined;
+}
+
+// ---------------- generated specs (Phase 7) ----------------
+/** Replaces the run's generated specs (one row per scenario) in one transaction. */
+export async function replaceGeneratedSpecs(
+  db: Db,
+  runId: string,
+  rows: Omit<typeof s.generatedSpecs.$inferInsert, 'id' | 'createdAt'>[],
+): Promise<GeneratedSpecRow[]> {
+  return db.transaction(async (tx) => {
+    const ids = (
+      await tx.select({ id: s.scenarios.id }).from(s.scenarios).where(eq(s.scenarios.runId, runId))
+    ).map((r) => r.id);
+    if (ids.length) await tx.delete(s.generatedSpecs).where(inArray(s.generatedSpecs.scenarioId, ids));
+    if (!rows.length) return [];
+    return tx.insert(s.generatedSpecs).values(rows).returning();
+  });
+}
+
+export async function listGeneratedSpecs(db: Db, runId: string) {
+  const rows = await db
+    .select({ spec: s.generatedSpecs, planScenarioId: s.scenarios.planScenarioId, title: s.scenarios.title })
+    .from(s.generatedSpecs)
+    .innerJoin(s.scenarios, eq(s.scenarios.id, s.generatedSpecs.scenarioId))
+    .where(eq(s.scenarios.runId, runId))
+    .orderBy(asc(s.scenarios.ord));
+  return rows.map((r) => ({
+    id: r.spec.id,
+    scenarioId: r.spec.scenarioId,
+    planScenarioId: r.planScenarioId,
+    title: r.title,
+    path: r.spec.path,
+    code: r.spec.code,
+    verified: r.spec.verified,
+    verifyOutput: r.spec.verifyOutput,
+    prUrl: r.spec.prUrl,
+    createdAt: r.spec.createdAt.toISOString(),
+  }));
+}
+
+export async function setGeneratedSpecsPr(db: Db, ids: string[], prUrl: string) {
+  if (ids.length) await db.update(s.generatedSpecs).set({ prUrl }).where(inArray(s.generatedSpecs.id, ids));
 }
