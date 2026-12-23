@@ -8,3 +8,4 @@ export { createTestDb } from './testing.ts';
 export * from './queue.ts';
 export * from './storage.ts';
 export * from './tenancy.ts';
+export * from './connections.ts';

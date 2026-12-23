@@ -12,6 +12,7 @@ import {
 } from '@air/db';
 import { parseConfigObject, type AiReviewConfig } from '@air/shared';
 import type { Integrations } from './integrations.ts';
+import type { IntegrationResolver } from '../connections/resolver.ts';
 
 export interface IntegrationCheck {
   ok: boolean;
@@ -27,7 +28,11 @@ async function effectiveConfig(db: Db, repoId: string, fallback: unknown): Promi
 
 export async function testSlack(i: Integrations, channel: string | undefined): Promise<IntegrationCheck> {
   if (!i.slack)
-    return { ok: false, configured: false, detail: 'SLACK_BOT_TOKEN is not set on the orchestrator.' };
+    return {
+      ok: false,
+      configured: false,
+      detail: 'Slack is not connected (workspace Connections, or SLACK_BOT_TOKEN on the server).',
+    };
   try {
     const auth = await i.slack.authTest();
     if (!channel)
@@ -54,7 +59,11 @@ export async function testClickup(
   workspaceId: string | undefined,
 ): Promise<IntegrationCheck> {
   if (!i.clickup)
-    return { ok: false, configured: false, detail: 'CLICKUP_API_TOKEN is not set on the orchestrator.' };
+    return {
+      ok: false,
+      configured: false,
+      detail: 'ClickUp is not connected (workspace Connections, or CLICKUP_API_TOKEN on the server).',
+    };
   try {
     const { teams } = await i.clickup.teams();
     if (!workspaceId)
@@ -78,6 +87,7 @@ export function settingsRoutes(
   d: {
     db: Db;
     integrations: Integrations;
+    resolveIntegrations?: IntegrationResolver;
     githubAvailable: boolean;
     /** Encrypts repo secret values at rest; without it the secrets endpoints answer 503. */
     secretsKey?: string | undefined;
@@ -123,9 +133,10 @@ export function settingsRoutes(
     const repo = await getRepo(d.db, p.data.repoId);
     if (!repo) return reply.code(404).send({ error: 'repo not found' });
     const cfg = await effectiveConfig(d.db, repo.id, repo.defaultConfig);
+    const integrations = d.resolveIntegrations ? await d.resolveIntegrations(repo) : d.integrations;
     const [slack, clickup] = await Promise.all([
-      testSlack(d.integrations, cfg.report.slack.channel),
-      testClickup(d.integrations, cfg.report.clickup.workspaceId),
+      testSlack(integrations, cfg.report.slack.channel),
+      testClickup(integrations, cfg.report.clickup.workspaceId),
     ]);
     const github: IntegrationCheck = repo.installationId
       ? {

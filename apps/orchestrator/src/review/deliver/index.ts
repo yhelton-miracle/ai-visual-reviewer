@@ -11,6 +11,7 @@ import type { GithubApp } from '@air/github';
 import { ReviewReport, type ServerMessageBody } from '@air/shared';
 import { IntegrationError } from '../http.ts';
 import type { Integrations } from '../integrations.ts';
+import type { IntegrationResolver } from '../../connections/resolver.ts';
 import { loadRun } from '../model.ts';
 import { deliverClickup } from './clickup.ts';
 import { deliverGithub } from './github.ts';
@@ -22,6 +23,7 @@ export interface DeliverDeps {
   db: Db;
   gh: GithubApp | null;
   integrations: Integrations;
+  resolveIntegrations?: IntegrationResolver;
   broadcast: (runId: string, body: ServerMessageBody) => void;
   log: { warn(o: object, m?: string): void };
 }
@@ -57,6 +59,7 @@ export async function deliverOne(d: DeliverDeps, deliveryId: string): Promise<De
   const attempts = row.attempts + 1;
   emit(await updateDelivery(d.db, row.id, { attempts, status: 'pending', lastError: null }));
 
+  const integrations = d.resolveIntegrations ? await d.resolveIntegrations(loaded.repo) : d.integrations;
   const report = ReviewReport.parse(sub.payload);
   const input = {
     report,
@@ -71,10 +74,10 @@ export async function deliverOne(d: DeliverDeps, deliveryId: string): Promise<De
       row.target === 'github'
         ? await deliverGithub(d.gh, input)
         : row.target === 'slack'
-          ? await deliverSlack(d.integrations.slack, input, async (externalData) => {
+          ? await deliverSlack(integrations.slack, input, async (externalData) => {
               await updateDelivery(d.db, row.id, { externalData });
             })
-          : await deliverClickup(d.integrations.clickup, {
+          : await deliverClickup(integrations.clickup, {
               ...input,
               ...parseClickupRef(row.targetRef),
               targetRef: parseClickupRef(row.targetRef).taskId,

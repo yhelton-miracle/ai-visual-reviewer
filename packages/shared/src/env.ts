@@ -48,6 +48,16 @@ export const OrchestratorEnv = z.object({
   PRODUCTION_URL_DENYLIST: z.string().default(''),
   ARTIFACT_RETENTION_DAYS: z.coerce.number().default(30),
   RUN_DEV_SEED: bool,
+  /**
+   * Phase 9.2: let workspace repos without their own connection use the server's SLACK_BOT_TOKEN /
+   * CLICKUP_API_TOKEN / ANTHROPIC_API_KEY. Off by default: on a public instance it would spend your tokens.
+   */
+  PLATFORM_FALLBACK_CREDENTIALS: bool,
+  /** Phase 9.2 OAuth apps (each flow is enabled when its client id + secret are set). */
+  SLACK_CLIENT_ID: z.string().optional(),
+  SLACK_CLIENT_SECRET: z.string().optional(),
+  CLICKUP_CLIENT_ID: z.string().optional(),
+  CLICKUP_CLIENT_SECRET: z.string().optional(),
 });
 export type OrchestratorEnv = z.infer<typeof OrchestratorEnv>;
 

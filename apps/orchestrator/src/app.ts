@@ -28,6 +28,8 @@ import { reviewRoutes } from './review/routes.ts';
 import { settingsRoutes } from './review/settings.ts';
 import { specsRoutes } from './specs/routes.ts';
 import { tenancyRoutes } from './tenancy/routes.ts';
+import { connectionRoutes } from './connections/routes.ts';
+import { makeIntegrationResolver } from './connections/resolver.ts';
 
 export interface AppDeps {
   env: Pick<
@@ -40,7 +42,20 @@ export interface AppDeps {
     | 'NODE_ENV'
     | 'PRODUCTION_URL_DENYLIST'
   > &
-    Partial<Pick<OrchestratorEnv, 'SECRETS_ENCRYPTION_KEY'>>;
+    Partial<
+      Pick<
+        OrchestratorEnv,
+        | 'SECRETS_ENCRYPTION_KEY'
+        | 'PLATFORM_FALLBACK_CREDENTIALS'
+        | 'GITHUB_API_BASE'
+        | 'SLACK_API_BASE'
+        | 'CLICKUP_API_BASE'
+        | 'SLACK_CLIENT_ID'
+        | 'SLACK_CLIENT_SECRET'
+        | 'CLICKUP_CLIENT_ID'
+        | 'CLICKUP_CLIENT_SECRET'
+      >
+    >;
   db: Db;
   gh?: GithubApp | null;
   queue?: Queue | null;
@@ -227,12 +242,27 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; h
         log: app.log,
       });
       const integrations = deps.integrations ?? { slack: null, clickup: null };
+      const bases = {
+        githubApiBase: env.GITHUB_API_BASE ?? 'https://api.github.com',
+        slackApiBase: env.SLACK_API_BASE ?? 'https://slack.com/api',
+        clickupApiBase: env.CLICKUP_API_BASE ?? 'https://api.clickup.com/api/v2',
+      };
+      const platformFallback = env.PLATFORM_FALLBACK_CREDENTIALS === true;
+      const resolveIntegrations = makeIntegrationResolver({
+        db,
+        secretsKey: env.SECRETS_ENCRYPTION_KEY,
+        fallback: integrations,
+        platformFallback,
+        slackApiBase: bases.slackApiBase,
+        clickupApiBase: bases.clickupApiBase,
+      });
       reviewRoutes(internal, {
         db,
         storage: deps.storage ?? null,
         queue: deps.queue ?? null,
         gh: deps.gh ?? null,
         integrations,
+        resolveIntegrations,
         githubAvailable: !!deps.gh,
         dashboardUrl: env.DASHBOARD_URL,
         broadcast: (runId, body) => hub.toViewers(runId, body),
@@ -241,12 +271,27 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; h
       settingsRoutes(internal, {
         db,
         integrations,
+        resolveIntegrations,
         githubAvailable: !!deps.gh,
         secretsKey: env.SECRETS_ENCRYPTION_KEY,
         log: app.log,
       });
       specsRoutes(internal, { db, queue: deps.queue ?? null });
       tenancyRoutes(internal, { db, liveStats: (id) => hub.stats(id) });
+      connectionRoutes(internal, {
+        db,
+        secretsKey: env.SECRETS_ENCRYPTION_KEY,
+        bases,
+        platformFallback,
+        oauth: {
+          slackClientId: env.SLACK_CLIENT_ID,
+          slackClientSecret: env.SLACK_CLIENT_SECRET,
+          clickupClientId: env.CLICKUP_CLIENT_ID,
+          clickupClientSecret: env.CLICKUP_CLIENT_SECRET,
+          slackApiBase: bases.slackApiBase,
+          clickupApiBase: bases.clickupApiBase,
+        },
+      });
     },
     { prefix: '/internal' },
   );

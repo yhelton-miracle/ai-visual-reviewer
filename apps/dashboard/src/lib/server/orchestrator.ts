@@ -13,6 +13,7 @@ import {
   RunSummary,
   ScenarioView,
   WorkspaceRole,
+  ConnectionKind,
   type HumanVerdict,
   type ViewerRole,
 } from '@air/shared';
@@ -136,6 +137,50 @@ export const RunAccess = z.object({
   role: z.enum(['viewer', 'reviewer']).nullable(),
 });
 
+export const ConnectionView = z.object({
+  id: z.string(),
+  workspaceId: z.string(),
+  repoId: z.string().nullable(),
+  kind: ConnectionKind,
+  label: z.string(),
+  method: z.string(),
+  meta: z.record(z.string(), z.unknown()),
+  hint: z.string(),
+  verifiedAt: z.string().nullable(),
+  lastError: z.string().nullable(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type ConnectionView = z.infer<typeof ConnectionView>;
+const ConnCheck = z.object({
+  ok: z.boolean(),
+  detail: z.string(),
+  account: z.string().optional(),
+  models: z.array(z.string()).optional(),
+});
+export const ConnectionsPayload = z.object({
+  connections: z.array(ConnectionView),
+  kinds: z.array(
+    z.object({
+      kind: ConnectionKind,
+      label: z.string(),
+      group: z.enum(['ai', 'git', 'delivery']),
+      secretLabel: z.string(),
+      helpUrl: z.string(),
+      available: z.boolean(),
+    }),
+  ),
+  oauth: z.object({
+    slack: z.object({ clientId: z.string(), scopes: z.string() }).nullable(),
+    clickup: z.object({ clientId: z.string() }).nullable(),
+    openrouter: z.object({ pkce: z.literal(true) }),
+  }),
+  platformFallback: z.boolean(),
+  encryption: z.boolean(),
+});
+export type ConnectionsPayload = z.infer<typeof ConnectionsPayload>;
+const ConnResult = z.object({ connection: ConnectionView, check: ConnCheck.optional() });
+
 /** Acting-user header for tenancy-aware internal routes. */
 const as = (uid: string, init: RequestInit = {}): RequestInit => ({
   ...init,
@@ -209,6 +254,21 @@ export const tenancy = {
       z.object({ events: z.array(AuditEvent) }),
       as(uid),
     ),
+  connections: (uid: string, id: string) => call(`${ws(id)}/connections`, ConnectionsPayload, as(uid)),
+  saveConnection: (uid: string, id: string, body: object) =>
+    call(`${ws(id)}/connections`, ConnResult, as(uid, json('PUT', body))),
+  testConnection: (uid: string, id: string, cid: string) =>
+    call(`${ws(id)}/connections/${encodeURIComponent(cid)}/test`, ConnResult, as(uid, { method: 'POST' })),
+  patchConnection: (uid: string, id: string, cid: string, body: object) =>
+    call(`${ws(id)}/connections/${encodeURIComponent(cid)}`, ConnResult, as(uid, json('PATCH', body))),
+  deleteConnection: (uid: string, id: string, cid: string) =>
+    call(
+      `${ws(id)}/connections/${encodeURIComponent(cid)}`,
+      z.object({ ok: z.boolean() }),
+      as(uid, { method: 'DELETE' }),
+    ),
+  oauthExchange: (uid: string, provider: string, body: object) =>
+    call(`/oauth/${encodeURIComponent(provider)}/exchange`, ConnResult, as(uid, json('POST', body))),
   runAccess: (uid: string, runId: string) =>
     call(`/access/runs/${encodeURIComponent(runId)}`, RunAccess, as(uid)),
   runsPage: (uid: string, query: URLSearchParams) => call(`/runs/page?${query.toString()}`, RunPage, as(uid)),

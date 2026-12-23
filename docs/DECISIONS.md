@@ -365,3 +365,48 @@ Non-obvious choices made while implementing `IMPLEMENTATION_PLAN.md`, newest las
   account linking yet) and carries no GitHub token, so it sees workspace repos only.
 - **Svelte actions are deprecated** in this Svelte version, so `enhance` is wrapped as an attachment
   (`{@attach enhanced()}` in `#lib/ui/enhance.ts`).
+
+### 9.2 Connections (bring your own credentials)
+- **One connection per (workspace, kind, scope).** The scope is the whole workspace or one repo; a repo
+  override beats the workspace default. Values use AES-256-GCM with `SECRETS_ENCRYPTION_KEY`, as repo
+  secrets do. The dashboard only ever sees `meta.hint` (the last 4 characters), the account name and check
+  results.
+- **Verify before save.** `PUT …/connections` runs the provider check first and answers 422 with the
+  provider's message when it fails, so a typo never replaces a working credential. Cheap shape checks
+  (`xoxb-`, `sk-ant-`, `sk-or-`) run before any network call.
+  - Checks: Anthropic `GET /v1/models`; OpenAI and Gemini (OpenAI-compatible endpoint) `GET /models`;
+    OpenRouter `GET /key` plus the public model list; GitHub `GET /user`; Slack `auth.test`; ClickUp
+    `GET /user`.
+  - Model lists are stored in `meta.models` (non-chat models filtered out) and feed the planner/executor
+    pickers.
+- **AI provider choice:** exactly one workspace-wide AI connection is `meta.primary`. The first one saved
+  becomes primary automatically. Runs use a repo-level AI override first, then the primary, then the newest.
+  Only Anthropic has built-in default models. Other providers need a model picked from their live list, so
+  the dashboard never ships hard-coded model names that go stale.
+- **Integration clients are resolved per repo** (`makeIntegrationResolver`):
+  - Workspace repos use their own Slack/ClickUp connections.
+  - Legacy repos keep the server env tokens.
+  - Workspace repos fall back to server tokens only with `PLATFORM_FALLBACK_CREDENTIALS=true`. Off by
+    default: on a public instance it would spend the operator's tokens on strangers' projects.
+  - The resolver runs in destinations, deliveries and the repo integration test, so the worker still never
+    sees delivery tokens.
+- **OAuth:** the dashboard owns the browser leg, the orchestrator owns the secrets.
+  - `/oauth/:provider/start` (admins only) stores `{state, PKCE verifier, workspace, repo}` in an httpOnly,
+    SameSite=Lax cookie scoped to `/oauth` for 10 minutes.
+  - The callback checks `state` and forwards the code to `POST /internal/oauth/:provider/exchange`. That
+    endpoint re-checks the admin role, exchanges the code with the client secret, and stores the token as a
+    `method: 'oauth'` connection.
+  - Providers:
+    - Slack: v2 bot install with scopes `chat:write,channels:read,groups:read`.
+    - ClickUp: standard code flow.
+    - OpenRouter: PKCE with no client secret, so it is always available. It does not echo `state`, so the
+      state rides on the callback URL.
+  - Slack and ClickUp sign-in appear only when `SLACK_CLIENT_ID/SECRET` or `CLICKUP_CLIENT_ID/SECRET` are
+    set. Pasting a token always works.
+  - Anthropic, OpenAI and Gemini offer no third-party OAuth for API access, so they take API keys. "Sign in
+    like AI extensions do" is covered by OpenRouter's OAuth, which gives access to all those model families.
+- **Permissions:** viewers see connections (no secrets), members may run Test, and admins save, replace,
+  pick models, star the primary or disconnect. Every change is audited (`connection.save/update/oauth/delete`)
+  without values.
+- `requestJson` now unwraps `{ error: { message } }` bodies (Anthropic/OpenAI/Gemini) instead of printing
+  `[object Object]`.

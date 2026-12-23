@@ -52,7 +52,7 @@
   const memberName = (id: string | null) => data.members.find((x) => x.userId === id)?.login ?? null;
 </script>
 
-<div class="mx-auto grid max-w-4xl gap-6 px-4 py-8 sm:px-6">
+<div class="mx-auto grid max-w-4xl gap-6 px-4 py-6 sm:px-6">
   <div class="flex flex-wrap items-center gap-4">
     <span
       class="grid h-12 w-12 place-items-center rounded-2xl bg-gradient-to-br from-brand to-brand-2 text-white shadow-lift"

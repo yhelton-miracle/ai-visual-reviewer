@@ -5,6 +5,7 @@ import { JOB_NAMES, loadEnv, OrchestratorEnv } from '@air/shared';
 import { buildApp } from './app.ts';
 import { deliverOne } from './review/deliver/index.ts';
 import { integrationsFromEnv } from './review/integrations.ts';
+import { makeIntegrationResolver } from './connections/resolver.ts';
 import { startReaper } from './reaper.ts';
 
 const env = loadEnv(OrchestratorEnv);
@@ -14,6 +15,14 @@ const queue = await startQueue(env.DATABASE_URL);
 const gh = GithubApp.fromEnv(env);
 const integrations = integrationsFromEnv(env);
 const storage = storageFromEnv(env);
+const resolveIntegrations = makeIntegrationResolver({
+  db: handle.db,
+  secretsKey: env.SECRETS_ENCRYPTION_KEY,
+  fallback: integrations,
+  platformFallback: env.PLATFORM_FALLBACK_CREDENTIALS === true,
+  slackApiBase: env.SLACK_API_BASE,
+  clickupApiBase: env.CLICKUP_API_BASE,
+});
 const { app, hub } = await buildApp({ env, db: handle.db, queue, gh, integrations, storage });
 if (storage && env.ARTIFACT_RETENTION_DAYS > 0)
   storage
@@ -29,7 +38,14 @@ const DeliverJob = z.object({ deliveryId: z.uuid() });
 await queue.work(JOB_NAMES.deliverSubmission, async (data) => {
   const job = DeliverJob.parse(data);
   await deliverOne(
-    { db: handle.db, gh, integrations, broadcast: (runId, body) => hub.toViewers(runId, body), log: app.log },
+    {
+      db: handle.db,
+      gh,
+      integrations,
+      resolveIntegrations,
+      broadcast: (runId, body) => hub.toViewers(runId, body),
+      log: app.log,
+    },
     job.deliveryId,
   );
 });

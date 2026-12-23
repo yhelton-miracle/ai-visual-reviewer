@@ -61,8 +61,14 @@ export async function requestJson<T>(url: string, init: RequestInit, opts: HttpO
     if (!res.ok) {
       let detail: string;
       try {
-        const j = JSON.parse(text) as { err?: string; message?: string; error?: string };
-        detail = j.err ?? j.message ?? j.error ?? '';
+        const j = JSON.parse(text) as { err?: unknown; message?: unknown; error?: unknown };
+        const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
+        // `{ error: { message } }` is the Anthropic/OpenAI/Gemini shape.
+        const nested =
+          j.error && typeof j.error === 'object'
+            ? str((j.error as { message?: unknown }).message)
+            : undefined;
+        detail = str(j.err) ?? str(j.message) ?? nested ?? str(j.error) ?? '';
       } catch {
         detail = text.slice(0, 200);
       }

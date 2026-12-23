@@ -19,11 +19,15 @@ import {
   type SubmitIssue,
 } from '@air/shared';
 import type { Integrations } from './integrations.ts';
+import type { IntegrationResolver } from '../connections/resolver.ts';
 
 export interface ReviewContext {
   db: Db;
   dashboardUrl: string;
+  /** Server-wide clients (env tokens): legacy repos, and the fallback when no resolver is given. */
   integrations: Integrations;
+  /** Phase 9.2: per-repo clients from workspace connections. */
+  resolveIntegrations?: IntegrationResolver;
   githubAvailable: boolean;
 }
 
@@ -140,6 +144,8 @@ export async function resolveDestinations(ctx: ReviewContext, runId: string): Pr
   if (!loaded) return null;
   const { run, repo, cfg } = loaded;
   const features = await listFeatures(ctx.db, runId);
+  const integrations = ctx.resolveIntegrations ? await ctx.resolveIntegrations(repo) : ctx.integrations;
+  const where = repo.workspaceId ? 'Add one in workspace settings → Connections.' : 'Set it on the server.';
 
   // GitHub
   const ghWarnings: string[] = [];
@@ -163,12 +169,12 @@ export async function resolveDestinations(ctx: ReviewContext, runId: string): Pr
     error: null,
     featureIds: t.featureIds,
   }));
-  if (!ctx.integrations.clickup) cuWarnings.push('CLICKUP_API_TOKEN is not configured on the server.');
+  if (!integrations.clickup) cuWarnings.push(`ClickUp is not connected. ${where}`);
   else if (cu.enabled) {
     tasks = await Promise.all(
       tasks.map(async (t) => {
         try {
-          const r = await ctx.integrations.clickup!.task(t.id, cu.workspaceId);
+          const r = await integrations.clickup!.task(t.id, cu.workspaceId);
           return { ...t, ok: true, name: r.name, status: r.status?.status ?? null, url: r.url };
         } catch (e) {
           return { ...t, error: e instanceof Error ? e.message : String(e) };
@@ -182,19 +188,19 @@ export async function resolveDestinations(ctx: ReviewContext, runId: string): Pr
     cuWarnings.push(
       `${bad.length} task${bad.length === 1 ? '' : 's'} could not be found: ${bad.map((t) => t.id).join(', ')}`,
     );
-  const cuAvailable = cu.enabled && !!ctx.integrations.clickup;
+  const cuAvailable = cu.enabled && !!integrations.clickup;
 
   // Slack
   const sl = cfg.report.slack;
   const slWarnings: string[] = [];
   let label = sl.channel ?? 'No channel configured';
   let channelId: string | null = null;
-  if (!ctx.integrations.slack) slWarnings.push('SLACK_BOT_TOKEN is not configured on the server.');
+  if (!integrations.slack) slWarnings.push(`Slack is not connected. ${where}`);
   if (!sl.channel) slWarnings.push('Set report.slack.channel in .ai-review.yml.');
-  else if (ctx.integrations.slack && sl.enabled) {
+  else if (integrations.slack && sl.enabled) {
     if (/^[CG][A-Z0-9]{6,}$/.test(sl.channel)) {
       try {
-        const info = await ctx.integrations.slack.channelInfo(sl.channel);
+        const info = await integrations.slack.channelInfo(sl.channel);
         label = `#${info.name}`;
         channelId = info.id;
         if (info.is_member === false)
@@ -206,7 +212,7 @@ export async function resolveDestinations(ctx: ReviewContext, runId: string): Pr
       slWarnings.push('Use the channel ID (e.g. C0123456789) so membership can be verified.');
     }
   }
-  const slAvailable = sl.enabled && !!ctx.integrations.slack && !!sl.channel;
+  const slAvailable = sl.enabled && !!integrations.slack && !!sl.channel;
 
   return {
     github: {
