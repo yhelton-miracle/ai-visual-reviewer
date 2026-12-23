@@ -1,0 +1,113 @@
+{
+  "summary": "This change adds note creation with validation, note editing and deletion, and a settings page for display name and theme.",
+  "features": [
+    {
+      "id": "notes-create",
+      "title": "Create notes",
+      "description": "Users can write a new note with a title and a body. The note appears at the top of their list right away.",
+      "whatChanged": [
+        "New “New note” form with title and body",
+        "A title is now required",
+        "A confirmation message after saving"
+      ],
+      "howWeTest": "The AI creates a note and checks it shows up in the list, then tries to save a note without a title.",
+      "reviewerChecklist": [
+        "The form labels and placeholder text read naturally",
+        "The “Note created” message is easy to notice",
+        "The error for a missing title is clear and polite"
+      ],
+      "outOfScope": ["Rich text formatting", "Attachments"],
+      "clickupTaskIds": [],
+      "relatedFiles": ["src/routes/notes/new/+page.svelte", "src/routes/notes/new/+page.server.ts"]
+    },
+    {
+      "id": "notes-edit-delete",
+      "title": "Edit and delete notes",
+      "description": "Users can change an existing note and delete notes they no longer need, after confirming.",
+      "whatChanged": ["Edit page with “Save changes”", "Delete button with a confirmation dialog"],
+      "howWeTest": "The AI edits a note’s body and checks it was saved, then creates a temporary note and deletes it (the delete needs your approval).",
+      "reviewerChecklist": [
+        "The delete confirmation makes it clear the action can’t be undone",
+        "After deleting, it’s obvious the note is gone"
+      ],
+      "outOfScope": ["Undo after delete"],
+      "clickupTaskIds": [],
+      "relatedFiles": ["src/routes/notes/[id]/+page.svelte"]
+    },
+    {
+      "id": "settings",
+      "title": "Display name setting",
+      "description": "Users can change the name shown in the top bar.",
+      "whatChanged": ["Settings page with display name, theme and compact layout"],
+      "howWeTest": "The AI changes the display name and checks the greeting in the top bar updates.",
+      "reviewerChecklist": ["The settings page layout looks tidy", "The saved message appears near the form"],
+      "outOfScope": ["Dark theme colors"],
+      "clickupTaskIds": [],
+      "relatedFiles": ["src/routes/settings/+page.svelte"]
+    }
+  ],
+  "scenarios": [
+    {
+      "id": "create-note",
+      "featureId": "notes-create",
+      "title": "Create a note and see it in the list",
+      "rationale": "New create form and save action.",
+      "startPath": "/notes",
+      "steps": ["Click “New note”", "Enter title “Buy oat milk” and a short body", "Save the note"],
+      "expected": [
+        "“Note created” confirmation is shown",
+        "A note titled “Buy oat milk” appears in the list"
+      ],
+      "risk": "low",
+      "relatedFiles": []
+    },
+    {
+      "id": "create-note-requires-title",
+      "featureId": "notes-create",
+      "title": "Saving without a title shows an error",
+      "rationale": "New title validation.",
+      "startPath": "/notes/new",
+      "steps": ["Leave the title empty", "Enter a body", "Save the note"],
+      "expected": ["The error “Title is required” is shown", "The page stays on the new-note form"],
+      "risk": "low",
+      "relatedFiles": []
+    },
+    {
+      "id": "edit-note",
+      "featureId": "notes-edit-delete",
+      "title": "Edit a note’s body",
+      "rationale": "New edit page.",
+      "startPath": "/notes",
+      "steps": [
+        "Open the “Groceries” note",
+        "Change the body to “Milk, eggs, matcha, rice, tofu”",
+        "Save changes"
+      ],
+      "expected": ["“Note saved” confirmation is shown", "Re-opening the note shows the new body"],
+      "risk": "low",
+      "relatedFiles": []
+    },
+    {
+      "id": "delete-note",
+      "featureId": "notes-edit-delete",
+      "title": "Delete a note after confirming",
+      "rationale": "New delete flow with confirmation dialog.",
+      "startPath": "/notes/new",
+      "steps": ["Create a note titled “Temp note”", "Open it", "Click “Delete note” and confirm"],
+      "expected": ["“Note deleted” confirmation is shown", "“Temp note” is no longer in the list"],
+      "risk": "high",
+      "relatedFiles": []
+    },
+    {
+      "id": "change-display-name",
+      "featureId": "settings",
+      "title": "Change the display name",
+      "rationale": "New settings page.",
+      "startPath": "/settings",
+      "steps": ["Change display name to “Yuki”", "Save settings"],
+      "expected": ["“Settings saved” is shown", "The top bar says “Hi, Yuki”"],
+      "risk": "low",
+      "relatedFiles": []
+    }
+  ]
+}

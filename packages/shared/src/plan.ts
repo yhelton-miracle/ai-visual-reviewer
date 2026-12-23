@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { Risk } from './enums.ts';
+import { toStructuredOutputSchema } from './jsonschema.ts';
 
 const slug = z
   .string()
@@ -76,9 +77,17 @@ export const Plan = PlanBase.superRefine((plan, ctx) => {
 });
 export type Plan = z.infer<typeof Plan>;
 
-/** JSON schema used for the planner's forced `submit_plan` tool (refinements are re-checked with zod). */
+/** Full JSON schema of a plan (documentation / editors). */
 export function planJsonSchema(): Record<string, unknown> {
   return z.toJSONSchema(PlanBase, { target: 'draft-2020-12', io: 'input' }) as Record<string, unknown>;
+}
+
+/**
+ * Schema for the planner's structured output (`output_config.format`). Claude Opus 5.5 rejects forced
+ * `tool_choice`, so the plan comes back as JSON output instead of a forced `submit_plan` tool call.
+ */
+export function planOutputSchema(): Record<string, unknown> {
+  return toStructuredOutputSchema(z.toJSONSchema(PlanBase, { target: 'draft-2020-12', io: 'output' }));
 }
 
 export function scenariosOf(plan: Plan, featureId: string): PlanScenario[] {

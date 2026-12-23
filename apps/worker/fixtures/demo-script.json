@@ -1,0 +1,379 @@
+{
+  "planner": null,
+  "scenarios": {
+    "create-note": [
+      {
+        "content": [
+          { "type": "text", "text": "I'm on the notes list. Opening the new-note form." },
+          {
+            "type": "tool_use",
+            "name": "click",
+            "input": { "ref": { "$ref": "link:New note" }, "reason": "Open the new-note form" }
+          }
+        ]
+      },
+      {
+        "content": [
+          {
+            "type": "tool_use",
+            "name": "fill",
+            "input": {
+              "ref": { "$ref": "textbox:Title" },
+              "value": "Buy oat milk",
+              "reason": "Give the note a title"
+            }
+          }
+        ]
+      },
+      {
+        "content": [
+          {
+            "type": "tool_use",
+            "name": "fill",
+            "input": {
+              "ref": { "$ref": "textbox:Body" },
+              "value": "Two cartons, barista edition",
+              "reason": "Write the note body"
+            }
+          }
+        ]
+      },
+      {
+        "content": [
+          {
+            "type": "tool_use",
+            "name": "click",
+            "input": { "ref": { "$ref": "button:Save note" }, "reason": "Save the new note" }
+          }
+        ]
+      },
+      {
+        "content": [
+          {
+            "type": "tool_use",
+            "name": "check",
+            "input": {
+              "kind": "text_visible",
+              "expected": "Note created",
+              "reason": "Confirmation should appear"
+            }
+          },
+          {
+            "type": "tool_use",
+            "name": "check",
+            "input": {
+              "kind": "text_visible",
+              "expected": "Buy oat milk",
+              "reason": "The note should be in the list"
+            }
+          }
+        ]
+      },
+      {
+        "content": [
+          {
+            "type": "tool_use",
+            "name": "finish_scenario",
+            "input": {
+              "verdict": "pass",
+              "summary": "The note was created and appears in the list with its title.",
+              "observations": []
+            }
+          }
+        ]
+      }
+    ],
+    "create-note-requires-title": [
+      {
+        "content": [
+          {
+            "type": "tool_use",
+            "name": "fill",
+            "input": {
+              "ref": { "$ref": "textbox:Body" },
+              "value": "No title here",
+              "reason": "Write a body but leave the title empty"
+            }
+          }
+        ]
+      },
+      {
+        "content": [
+          {
+            "type": "tool_use",
+            "name": "click",
+            "input": { "ref": { "$ref": "button:Save note" }, "reason": "Try to save without a title" }
+          }
+        ]
+      },
+      {
+        "content": [
+          {
+            "type": "tool_use",
+            "name": "check",
+            "input": {
+              "kind": "text_visible",
+              "expected": "Title is required",
+              "reason": "Validation error should show"
+            }
+          },
+          {
+            "type": "tool_use",
+            "name": "check",
+            "input": { "kind": "url_matches", "expected": "/notes/new", "reason": "Should stay on the form" }
+          }
+        ]
+      },
+      {
+        "content": [
+          {
+            "type": "tool_use",
+            "name": "finish_scenario",
+            "input": {
+              "verdict": "pass",
+              "summary": "Saving without a title shows “Title is required” and keeps the form open.",
+              "observations": []
+            }
+          }
+        ]
+      }
+    ],
+    "edit-note": [
+      {
+        "content": [
+          {
+            "type": "tool_use",
+            "name": "click",
+            "input": { "ref": { "$ref": "link:Groceries" }, "reason": "Open the Groceries note" }
+          }
+        ]
+      },
+      {
+        "content": [
+          {
+            "type": "tool_use",
+            "name": "fill",
+            "input": {
+              "ref": { "$ref": "textbox:Body" },
+              "value": "Milk, eggs, matcha, rice, tofu",
+              "reason": "Change the body"
+            }
+          }
+        ]
+      },
+      {
+        "content": [
+          {
+            "type": "tool_use",
+            "name": "click",
+            "input": { "ref": { "$ref": "button:Save changes" }, "reason": "Save the edit" }
+          }
+        ]
+      },
+      {
+        "content": [
+          {
+            "type": "tool_use",
+            "name": "check",
+            "input": {
+              "kind": "text_visible",
+              "expected": "Note saved",
+              "reason": "Confirmation should appear"
+            }
+          }
+        ]
+      },
+      {
+        "content": [
+          {
+            "type": "tool_use",
+            "name": "click",
+            "input": { "ref": { "$ref": "link:Groceries" }, "reason": "Re-open the note to verify the body" }
+          }
+        ]
+      },
+      {
+        "content": [
+          {
+            "type": "tool_use",
+            "name": "check",
+            "input": {
+              "kind": "element_value",
+              "ref": { "$ref": "textbox:Body" },
+              "expected": "Milk, eggs, matcha, rice, tofu",
+              "reason": "The new body should be saved"
+            }
+          }
+        ]
+      },
+      {
+        "content": [
+          {
+            "type": "tool_use",
+            "name": "finish_scenario",
+            "input": {
+              "verdict": "pass",
+              "summary": "The note body was edited and saved.",
+              "observations": []
+            }
+          }
+        ]
+      }
+    ],
+    "delete-note": [
+      {
+        "content": [
+          {
+            "type": "tool_use",
+            "name": "fill",
+            "input": {
+              "ref": { "$ref": "textbox:Title" },
+              "value": "Temp note",
+              "reason": "Create a throwaway note to delete"
+            }
+          }
+        ]
+      },
+      {
+        "content": [
+          {
+            "type": "tool_use",
+            "name": "click",
+            "input": { "ref": { "$ref": "button:Save note" }, "reason": "Save the throwaway note" }
+          }
+        ]
+      },
+      {
+        "content": [
+          {
+            "type": "tool_use",
+            "name": "click",
+            "input": { "ref": { "$ref": "link:Temp note" }, "reason": "Open the throwaway note" }
+          }
+        ]
+      },
+      {
+        "content": [
+          {
+            "type": "tool_use",
+            "name": "click",
+            "input": {
+              "ref": { "$ref": "button:Delete note" },
+              "reason": "Start deleting the note",
+              "risk": "high"
+            }
+          }
+        ]
+      },
+      {
+        "content": [
+          {
+            "type": "tool_use",
+            "name": "click",
+            "input": {
+              "ref": { "$ref": "button:Yes, delete" },
+              "reason": "Confirm the deletion",
+              "risk": "high"
+            }
+          }
+        ]
+      },
+      {
+        "content": [
+          {
+            "type": "tool_use",
+            "name": "check",
+            "input": {
+              "kind": "text_visible",
+              "expected": "Note deleted",
+              "reason": "Confirmation should appear"
+            }
+          },
+          {
+            "type": "tool_use",
+            "name": "check",
+            "input": {
+              "kind": "element_count",
+              "role": "link",
+              "name": "Temp note",
+              "expected": "0",
+              "reason": "The note should be gone"
+            }
+          }
+        ]
+      },
+      {
+        "content": [
+          {
+            "type": "tool_use",
+            "name": "finish_scenario",
+            "input": {
+              "verdict": "pass",
+              "summary": "The note was deleted after confirming and is gone from the list.",
+              "observations": []
+            }
+          }
+        ]
+      }
+    ],
+    "change-display-name": [
+      {
+        "content": [
+          {
+            "type": "tool_use",
+            "name": "fill",
+            "input": {
+              "ref": { "$ref": "textbox:Display name" },
+              "value": "Yuki",
+              "reason": "Change the display name"
+            }
+          }
+        ]
+      },
+      {
+        "content": [
+          {
+            "type": "tool_use",
+            "name": "click",
+            "input": { "ref": { "$ref": "button:Save settings" }, "reason": "Save the settings" }
+          }
+        ]
+      },
+      {
+        "content": [
+          {
+            "type": "tool_use",
+            "name": "check",
+            "input": {
+              "kind": "text_visible",
+              "expected": "Settings saved",
+              "reason": "Confirmation should appear"
+            }
+          },
+          {
+            "type": "tool_use",
+            "name": "check",
+            "input": {
+              "kind": "text_visible",
+              "expected": "Hi, Yuki",
+              "reason": "Top bar greeting should update"
+            }
+          }
+        ]
+      },
+      {
+        "content": [
+          {
+            "type": "tool_use",
+            "name": "finish_scenario",
+            "input": {
+              "verdict": "pass",
+              "summary": "The display name changed and the greeting updated.",
+              "observations": []
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

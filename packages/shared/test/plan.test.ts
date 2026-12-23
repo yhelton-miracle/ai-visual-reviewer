@@ -48,3 +48,22 @@ describe('Plan schema', () => {
     expect(estimateFeatureMinutes([{ steps: ['a', 'b', 'c'] }])).toBeGreaterThanOrEqual(1);
   });
 });
+
+describe('planOutputSchema', () => {
+  it('is structured-output safe', async () => {
+    const { planOutputSchema } = await import('../src/index.ts');
+    const s = JSON.stringify(planOutputSchema());
+    for (const bad of ['minItems', 'maxItems', 'pattern', 'minLength', '"default"', '$schema'])
+      expect(s).not.toContain(bad);
+    const walk = (n: unknown): void => {
+      if (!n || typeof n !== 'object') return;
+      const o = n as Record<string, unknown>;
+      if (o.type === 'object') {
+        expect(o.additionalProperties).toBe(false);
+        expect((o.required as string[]).sort()).toEqual(Object.keys(o.properties as object).sort());
+      }
+      Object.values(o).forEach(walk);
+    };
+    walk(planOutputSchema());
+  });
+});

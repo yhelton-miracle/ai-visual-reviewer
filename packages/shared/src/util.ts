@@ -56,13 +56,14 @@ export function shortSha(sha: string): string {
 
 /** Model price table (USD per million tokens). Unknown models fall back to the most expensive entry. */
 export const MODEL_PRICES: Record<string, { input: number; output: number }> = {
-  'claude-opus-5-5': { input: 5, output: 25 },
-  'claude-sonnet-5-5': { input: 3, output: 15 },
-  'claude-haiku-5-5': { input: 1, output: 5 },
+  'claude-fable-5-2': { input: 8, output: 40 },
+  'claude-opus-5-5': { input: 4, output: 20 },
+  'claude-sonnet-5-5': { input: 2, output: 10 },
+  'claude-haiku-5-5': { input: 0.1, output: 0.5 },
 };
 
 export function costUsd(model: string, tokensIn: number, tokensOut: number): number {
-  const p = MODEL_PRICES[model] ?? { input: 5, output: 25 };
+  const p = MODEL_PRICES[model] ?? { input: 8, output: 40 };
   return (tokensIn * p.input + tokensOut * p.output) / 1_000_000;
 }
 

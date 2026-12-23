@@ -1,0 +1,5 @@
+{
+  "extends": "@air/tsconfig/node.json",
+  "compilerOptions": { "lib": ["es2024", "dom", "dom.iterable"] },
+  "include": ["src", "test", "vitest.config.ts"]
+}

@@ -28,3 +28,28 @@ Non-obvious choices made while implementing `IMPLEMENTATION_PLAN.md`, newest las
   `webhook_deliveries` (dedupe), `repos.trusted`/`default_config`, `runs.meta` (PR text, changed files, route
   hints, warnings), `runs.heartbeat_at` (stale-run reaper), `actions.during_takeover`/`result`,
   `deliveries.external_data` (Slack ts per thread reply, ClickUp comment ids, GitHub review id).
+
+## Phase 2 — browser runner, gate, agent loop
+
+- **Planner output uses structured outputs, not a forced `submit_plan` tool.** Opus 5.5 / Sonnet 5.5 reject
+  forced `tool_choice` (400). `planOutputSchema()` derives a structured-output-safe JSON Schema from the zod plan
+  (all keys required, `additionalProperties: false`, no min/max/pattern); the result is still validated with zod.
+- **No manual snapshot pruning.** These models keep thinking blocks tied to an append-only history, so editing old
+  tool results would break it. The executor uses server-side context editing (`clear_tool_uses_20250919`, keeps the
+  last 4 tool uses, never clears `check`/`finish_scenario`/`ask_human`) instead.
+- **Server-side refusal fallbacks are on** (`server-side-fallback-2026-07-01`, `fallbacks: "default"`) for the
+  real API. A remaining refusal ends the scenario as `blocked`. Turn off with `serverFeatures: false`.
+- **Mutating tools return a fresh snapshot** (`ok\n\n<snapshot>`), which saves one round trip per step.
+- **Session priming** visits the preview URL exactly as given once before the setup script, so query flags and
+  cookies (e.g. the demo's `?bug=1`) apply to the whole run; the storageState is reused by every scenario.
+- **`settle(page)`** waits for `load` and then a short network-idle window after each action and before a snapshot.
+  Without it, typing into server-rendered inputs before hydration is lost (seen on the SvelteKit demo).
+- **Takeover-pending actions are rejected** with a "call snapshot before acting" note instead of being replayed,
+  because refs are invalid after a human touched the page.
+- **Checks are recorded as actions** (with their result) so spec generation (Phase 7) can turn them into assertions.
+- **A "pass" with failed checks becomes "fail"**, and the summary lists the failed checks (the agent's original
+  summary is kept as an observation).
+- **Executor tool schemas are not `strict`.** They are validated with zod on receipt; an invalid input goes back as
+  an error tool_result.
+- **Scripted LLM uses `$ref: "role:name"` placeholders** resolved against the latest snapshot, so scripts survive
+  ref renumbering.
