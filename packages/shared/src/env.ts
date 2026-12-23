@@ -64,6 +64,9 @@ export const WorkerEnv = z.object({
   HEADLESS: bool,
   GITHUB_API_BASE: z.string().url().default('https://api.github.com'),
   WORKER_PORT: z.coerce.number().default(4200),
+  DASHBOARD_URL: z.string().url().default('http://localhost:5180'),
+  /** Dev/CI: replay a scripted LLM file instead of calling the API. */
+  LLM_SCRIPT: z.string().optional(),
 });
 export type WorkerEnv = z.infer<typeof WorkerEnv>;
 

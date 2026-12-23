@@ -100,3 +100,9 @@ export const JOB_NAMES = {
 /** Dashboard permission on a run's repo: viewers watch, reviewers control (repo write access). */
 export const ViewerRole = z.enum(['viewer', 'reviewer']);
 export type ViewerRole = z.infer<typeof ViewerRole>;
+
+/** Job payloads (pg-boss). */
+export const RunJob = z.object({ runId: z.uuid() });
+export type RunJob = z.infer<typeof RunJob>;
+export const SubmissionJob = z.object({ submissionId: z.uuid() });
+export type SubmissionJob = z.infer<typeof SubmissionJob>;

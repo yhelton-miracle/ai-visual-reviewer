@@ -18,12 +18,15 @@ const Block = z.union([
 const Turn = z.object({ content: z.array(Block) });
 export const LlmScript = z.object({
   planner: z.unknown().optional(),
+  /** Planner responses in order (raw strings are sent verbatim, e.g. to test the retry path). */
+  plannerTurns: z.array(z.unknown()).optional(),
   scenarios: z.record(z.string(), z.array(Turn)),
 });
 export type LlmScript = z.infer<typeof LlmScript>;
 
 export class ScriptedLlmClient implements LlmClient {
   private cursors = new Map<string, number>();
+  private plannerCalls = 0;
   readonly requests: LlmRequest[] = [];
   private readonly script: LlmScript;
   constructor(script: LlmScript) {
@@ -38,9 +41,12 @@ export class ScriptedLlmClient implements LlmClient {
     this.requests.push(req);
     const firstText = textOf(req.messages[0]);
     if (firstText.includes('<planner-request>')) {
-      if (this.script.planner === undefined) throw new Error('script has no planner response');
+      const turns = this.script.plannerTurns;
+      const n = this.plannerCalls++;
+      const out = turns ? turns[Math.min(n, turns.length - 1)] : this.script.planner;
+      if (out === undefined) throw new Error('script has no planner response');
       return message(
-        [{ type: 'text', text: JSON.stringify(this.script.planner), citations: null }],
+        [{ type: 'text', text: typeof out === 'string' ? out : JSON.stringify(out), citations: null }],
         'end_turn',
         req.model,
       );

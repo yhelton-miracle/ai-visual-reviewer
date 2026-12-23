@@ -1,9 +1,10 @@
-import { RunSnapshot, RunSummary, type ViewerRole } from '@air/shared';
+import { FeatureView, Plan, RunSnapshot, RunSummary, type ViewerRole } from '@air/shared';
 import { z } from 'zod';
 import { INTERNAL_API_SECRET, ORCHESTRATOR_URL } from '$app/env/private';
 
 export class OrchestratorError extends Error {
   status: number;
+  body: unknown = null;
   constructor(status: number, message: string) {
     super(message);
     this.status = status;
@@ -28,7 +29,16 @@ async function call<T extends z.ZodType>(
   } catch {
     throw new OrchestratorError(503, 'orchestrator unreachable');
   }
-  if (!res.ok) throw new OrchestratorError(res.status, (await res.text().catch(() => '')) || res.statusText);
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    const err = new OrchestratorError(res.status, text || res.statusText);
+    try {
+      err.body = JSON.parse(text) as unknown;
+    } catch {
+      /* not JSON */
+    }
+    throw err;
+  }
   return schema.parse(await res.json());
 }
 
@@ -50,6 +60,27 @@ export const orchestrator = {
         snapshot: RunSnapshot.nullable(),
       }),
     ),
+  getPlan: (id: string) =>
+    call(
+      `/runs/${encodeURIComponent(id)}/plan`,
+      z.object({
+        plan: Plan.nullable(),
+        version: z.number(),
+        source: z.enum(['ai', 'human']).optional(),
+        approvedBy: z.string().nullable().optional(),
+        status: z.string(),
+        editable: z.boolean().optional(),
+        minutes: z.record(z.string(), z.number()).optional(),
+        features: z.array(FeatureView).optional(),
+      }),
+    ),
+  putPlan: (id: string, body: { plan: unknown; approve: boolean; login: string }) =>
+    call(`/runs/${encodeURIComponent(id)}/plan`, z.object({ version: z.number(), status: z.string() }), {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  abort: (id: string) =>
+    call(`/runs/${encodeURIComponent(id)}/abort`, z.object({ ok: z.boolean() }), { method: 'POST' }),
   viewerToken: (runId: string, login: string, role: ViewerRole) =>
     call('/viewer-token', z.object({ token: z.string(), expiresAt: z.number() }), {
       method: 'POST',

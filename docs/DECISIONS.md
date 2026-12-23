@@ -83,3 +83,58 @@ Non-obvious choices made while implementing `IMPLEMENTATION_PLAN.md`, newest las
   mode, "save this frame", background-tab title flash + optional desktop notification when approval/answers
   are needed.
 - **Locale:** Paraglide strategy `cookie → preferredLanguage → baseLocale` (en/ja); the switcher sets the cookie.
+
+## Phase 4 — GitHub integration and diff-based planner
+
+- **`@air/github` package** wraps `@octokit/app` (installation tokens, webhook verification) and the check-run
+  helpers. Both the orchestrator (triggers) and the worker (status updates during planning and execution) use it.
+  The status → check-run mapping lives in one place (`checkStateFor`).
+- **Webhooks answer 202 before handling.** The JSON body is read raw (a parser scoped to the webhook route only)
+  so the signature is checked against the exact bytes. Deliveries are deduped through `webhook_deliveries`, and
+  handlers run after the reply so GitHub's 10 s timeout never applies.
+- **push + pull_request for the same commit make one run.** The second event adds the PR number, base sha and
+  PR text to the existing run instead of creating another one. A run is only created when no active run exists
+  for that sha.
+- **Invalid or missing `.ai-review.yml`** falls back to the repo default config, or the built-in defaults, and adds
+  a warning. The warning shows on the check run and on the plan page.
+- **`PRODUCTION_URL_DENYLIST`** is a list of comma-separated host or origin globs. A matching preview URL fails the run
+  (webhook path), or `POST /api/runs` returns 422. Non-http(s) URLs are always refused.
+- **`POST /api/runs`** authenticates with a per-repo token (`air_…`, stored only as a sha256 hash, created by
+  `pnpm --filter @air/orchestrator create-token owner/repo`). The repo comes from the token; an `owner`/`repo` in
+  the body must match it.
+- **pg-boss queue options:** a guided review waits on a human, so `execute_run` expires after 24 h (the ceiling
+  without transactional workers). `plan_run` expires after 30 min. Each worker process takes one job at a time
+  (`batchSize 1`, `localConcurrency 1`), because a run owns a browser. Jobs use `singletonKey = runId`.
+- **Checkout is a partial clone** (`--filter=blob:none`, so blobs arrive lazily). The installation token goes in an
+  `http.extraHeader` and never in the URL or argv logs; git error output is scrubbed. The base is the merge-base
+  with the PR base sha, or with `origin/<baseBranch>`.
+- **Diff budget:** files are ranked UI > API > styles > other, tests last, deletions after edits. Lockfiles,
+  build output, snapshots and binaries are skipped. `-U5` diffs are added up to 60k tokens (4 chars/token),
+  with an 8k-token cap per file, and cut text is marked. Route hints cover SvelteKit, Next (app and pages
+  routers), Nuxt, Astro and Remix. Test files are classified as "other" even when they sit under `routes/`.
+- **Planner uses structured outputs** (`output_config.format` json_schema), not a forced `submit_plan` tool,
+  because Claude Opus 5.5 rejects forced `tool_choice`. Zod still checks what JSON schema cannot express
+  (cross-references, duplicate ids, empty features, `maxScenarios`). One append-only retry gets the
+  validation errors. `effort: high`, adaptive thinking with a summarized display, and server-side refusal
+  fallbacks (`fallbacks: "default"`) are on. A `refusal` stop reason fails planning with a clear message.
+  `ScriptedLlmClient` gained `plannerTurns` to test the retry path.
+- **Setup scripts run only for `repos.trusted`.** The path is resolved inside the checkout, and `../` escapes are
+  refused.
+- **DbRecorder** writes rows as the run goes and uploads images through a bounded queue (concurrency 4).
+  Trace and video files are read into memory immediately, because the session deletes its artifact
+  directory when it closes. The DB run status follows the controller (running ⇄ paused). A heartbeat is
+  written every 15 s.
+- **Plan editor (`/runs/[id]/plan`)**: an editor store with undo/redo (⌘Z / ⇧⌘Z, ⌘S saves) validates live
+  with the shared `Plan` schema, so the browser and the orchestrator agree. Scenarios stay grouped in feature
+  order, which is the order the guided review follows. Features and scenarios reorder by drag and drop
+  (including moving a scenario to another feature) and can be merged. The **"Preview briefing"** dialog renders
+  the same `BriefingCard` the guided live view will use.
+  Extras:
+  - a review-time estimate per feature and in total;
+  - a change overview (composition bar, files, pages touched);
+  - a **coverage check** that lists changed UI/API files no feature claims (`relatedFiles`).
+- **Dashboard JSON mutations** check `Origin` against the dashboard's own origin. Since Auth.js cookies are
+  SameSite=Lax and JSON requests need a CORS preflight that the dashboard never grants, this blocks
+  cross-site writes without a separate CSRF token.
+- **Acceptance limits:** the real GitHub App flow (sandbox app and repo) cannot run in CI. Webhooks, check runs
+  and repo reads are tested against msw, and checkout and diff against real local git repos (`file://`).

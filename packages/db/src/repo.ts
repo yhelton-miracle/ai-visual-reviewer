@@ -14,7 +14,9 @@ import {
   type RunTrigger,
   type ScenarioView,
 } from '@air/shared';
+import { randomBytes } from 'node:crypto';
 import type { Db } from './client.ts';
+import { hashToken } from './secrets.ts';
 import * as s from './schema.ts';
 
 export type RunRow = typeof s.runs.$inferSelect;
@@ -408,4 +410,68 @@ export function toDeliveryView(r: DeliveryRow): DeliveryView {
     lastError: r.lastError,
     updatedAt: r.updatedAt.toISOString(),
   };
+}
+
+// ---------------- GitHub plumbing ----------------
+/** Returns false when this delivery id was seen before (duplicate webhook). */
+export async function recordWebhookDelivery(db: Db, deliveryId: string, event: string): Promise<boolean> {
+  const rows = await db
+    .insert(s.webhookDeliveries)
+    .values({ deliveryId, event })
+    .onConflictDoNothing()
+    .returning();
+  return rows.length > 0;
+}
+
+export async function getRepoByName(db: Db, owner: string, name: string): Promise<RepoRow | undefined> {
+  return db.query.repos.findFirst({ where: and(eq(s.repos.owner, owner), eq(s.repos.name, name)) });
+}
+
+export async function updateRepo(
+  db: Db,
+  id: string,
+  patch: Partial<typeof s.repos.$inferInsert>,
+): Promise<RepoRow> {
+  const [row] = await db.update(s.repos).set(patch).where(eq(s.repos.id, id)).returning();
+  if (!row) throw new Error(`repo ${id} not found`);
+  return row;
+}
+
+/** Newest run of a repo for a commit, optionally restricted to statuses. */
+export async function findRunBySha(
+  db: Db,
+  repoId: string,
+  headSha: string,
+  statuses?: RunStatus[],
+): Promise<RunRow | undefined> {
+  const [row] = await db
+    .select()
+    .from(s.runs)
+    .where(
+      and(
+        eq(s.runs.repoId, repoId),
+        eq(s.runs.headSha, headSha),
+        statuses?.length ? inArray(s.runs.status, statuses) : undefined,
+      ),
+    )
+    .orderBy(desc(s.runs.createdAt))
+    .limit(1);
+  return row;
+}
+
+// ---------------- API tokens ----------------
+/** Creates a repo-scoped API token; the plaintext is returned once and only its hash is stored. */
+export async function createApiToken(db: Db, repoId: string, label: string): Promise<string> {
+  const token = `air_${randomBytes(24).toString('base64url')}`;
+  await db.insert(s.apiTokens).values({ repoId, label, tokenHash: hashToken(token) });
+  return token;
+}
+
+export async function repoForApiToken(db: Db, token: string): Promise<RepoRow | undefined> {
+  const [row] = await db
+    .update(s.apiTokens)
+    .set({ lastUsedAt: new Date() })
+    .where(eq(s.apiTokens.tokenHash, hashToken(token)))
+    .returning({ repoId: s.apiTokens.repoId });
+  return row ? getRepo(db, row.repoId) : undefined;
 }

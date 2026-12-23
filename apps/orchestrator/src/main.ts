@@ -1,15 +1,20 @@
-import { createDb, runMigrations } from '@air/db';
+import { createDb, runMigrations, startQueue } from '@air/db';
+import { GithubApp } from '@air/github';
 import { loadEnv, OrchestratorEnv } from '@air/shared';
 import { buildApp } from './app.ts';
 
 const env = loadEnv(OrchestratorEnv);
 await runMigrations(env.DATABASE_URL);
 const handle = createDb(env.DATABASE_URL);
-const { app } = await buildApp({ env, db: handle.db });
+const queue = await startQueue(env.DATABASE_URL);
+const gh = GithubApp.fromEnv(env);
+const { app } = await buildApp({ env, db: handle.db, queue, gh });
+if (!gh) app.log.warn('GitHub App not configured: webhooks are disabled (POST /api/runs still works)');
 
 const shutdown = async (signal: string) => {
   app.log.info({ signal }, 'shutting down');
   await app.close();
+  await queue.stop();
   await handle.close();
   process.exit(0);
 };

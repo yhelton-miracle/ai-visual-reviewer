@@ -70,3 +70,22 @@ export function costUsd(model: string, tokensIn: number, tokensOut: number): num
 export function assertNever(x: never): never {
   throw new Error(`unexpected: ${JSON.stringify(x)}`);
 }
+
+/**
+ * True when a preview URL must not be tested: it matches the comma-separated host/origin globs in
+ * PRODUCTION_URL_DENYLIST (e.g. "example.com,*.example.com,https://app.acme.io"), or is not http(s).
+ */
+export function previewUrlDenied(url: string, denylist: string): boolean {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return true;
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return true;
+  return denylist
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .some((p) => (p.includes('://') ? globMatch(u.origin, p) : globMatch(u.hostname, p)));
+}

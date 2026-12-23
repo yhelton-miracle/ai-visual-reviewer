@@ -13,6 +13,7 @@ const env = {
   DASHBOARD_URL: 'http://localhost:5180',
   LOG_LEVEL: 'warn' as const,
   NODE_ENV: 'test' as const,
+  PRODUCTION_URL_DENYLIST: '',
 };
 
 let h: Awaited<ReturnType<typeof createTestDb>>;

@@ -7,10 +7,12 @@
     "dev": "node --watch --env-file-if-exists=../../.env src/main.ts",
     "start": "node --env-file-if-exists=../../.env src/main.ts",
     "typecheck": "tsc7 -p .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "create-token": "node --env-file-if-exists=../../.env src/create-token.ts"
   },
   "dependencies": {
     "@air/db": "workspace:*",
+    "@air/github": "workspace:*",
     "@air/shared": "workspace:*",
     "@fastify/cors": "^11.4.3",
     "@fastify/websocket": "^11.3.8",
@@ -22,6 +24,7 @@
   "devDependencies": {
     "@air/tsconfig": "workspace:*",
     "@types/ws": "^8.18.2",
+    "msw": "^3.0.13",
     "vitest": "^5.1.2"
   }
 }

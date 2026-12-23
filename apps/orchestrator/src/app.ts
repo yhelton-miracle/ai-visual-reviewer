@@ -13,14 +13,27 @@ import {
   ViewerClaims,
   WorkerClaims,
 } from '@air/shared/jwt';
+import type { GithubApp } from '@air/github';
+import type { Queue } from '@air/db';
 import { Hub } from './hub.ts';
+import { planRoutes, publicApiRoutes } from './api.ts';
+import { webhookRoutes } from './github/webhooks.ts';
+import type { TriggerDeps } from './github/triggers.ts';
 
 export interface AppDeps {
   env: Pick<
     OrchestratorEnv,
-    'JWT_SECRET' | 'WORKER_SHARED_SECRET' | 'INTERNAL_API_SECRET' | 'DASHBOARD_URL' | 'LOG_LEVEL' | 'NODE_ENV'
+    | 'JWT_SECRET'
+    | 'WORKER_SHARED_SECRET'
+    | 'INTERNAL_API_SECRET'
+    | 'DASHBOARD_URL'
+    | 'LOG_LEVEL'
+    | 'NODE_ENV'
+    | 'PRODUCTION_URL_DENYLIST'
   >;
   db: Db;
+  gh?: GithubApp | null;
+  queue?: Queue | null;
   hub?: Hub;
   logger?: boolean;
 }
@@ -71,6 +84,18 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; h
   await app.register(websocket, { options: { maxPayload: 1024 * 1024 } });
 
   app.get('/health', async () => ({ ok: true, uptime: process.uptime() }));
+
+  const triggers: TriggerDeps = {
+    db,
+    gh: deps.gh ?? null,
+    queue: deps.queue ?? null,
+    dashboardUrl: env.DASHBOARD_URL,
+    denylist: env.PRODUCTION_URL_DENYLIST,
+    log: app.log,
+  };
+  // Own encapsulation context: the raw-body JSON parser only applies to the webhook route.
+  await app.register(async (scope) => webhookRoutes(scope, triggers));
+  await app.register(async (scope) => publicApiRoutes(scope, triggers));
 
   // ── WebSockets ───────────────────────────────────────────────────────────
   const Params = z.object({ runId: z.uuid() });
@@ -161,6 +186,8 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; h
           snapshot: hub.snapshot(run.id),
         };
       });
+
+      planRoutes(internal, triggers);
     },
     { prefix: '/internal' },
   );

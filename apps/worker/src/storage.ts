@@ -1,0 +1,75 @@
+import { readFile } from 'node:fs/promises';
+import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+
+export interface StorageConfig {
+  endpoint: string;
+  publicEndpoint?: string | undefined;
+  region: string;
+  bucket: string;
+  accessKey: string;
+  secretKey: string;
+}
+
+/** S3-compatible object storage (RustFS locally). Keys: runs/<runId>/... */
+export class Storage {
+  private s3: S3Client;
+  private pub: S3Client;
+  readonly bucket: string;
+  constructor(c: StorageConfig) {
+    const base = {
+      region: c.region,
+      forcePathStyle: true,
+      credentials: { accessKeyId: c.accessKey, secretAccessKey: c.secretKey },
+    };
+    this.s3 = new S3Client({ ...base, endpoint: c.endpoint });
+    // Presigned URLs must be signed for the host the browser uses.
+    this.pub = c.publicEndpoint ? new S3Client({ ...base, endpoint: c.publicEndpoint }) : this.s3;
+    this.bucket = c.bucket;
+  }
+  async put(key: string, body: Buffer | Uint8Array, contentType: string): Promise<void> {
+    await this.s3.send(
+      new PutObjectCommand({ Bucket: this.bucket, Key: key, Body: body, ContentType: contentType }),
+    );
+  }
+  async putFile(key: string, path: string, contentType: string): Promise<void> {
+    await this.put(key, await readFile(path), contentType);
+  }
+  async url(key: string, ttlSec = 3600): Promise<string> {
+    return getSignedUrl(this.pub, new GetObjectCommand({ Bucket: this.bucket, Key: key }), {
+      expiresIn: ttlSec,
+    });
+  }
+}
+
+/** Bounded-concurrency background uploads (§5.18: concurrency 4); never throws into the run. */
+export class UploadQueue {
+  private active = 0;
+  private waiting: (() => void)[] = [];
+  private inflight = new Set<Promise<void>>();
+  private readonly limit: number;
+  private readonly onError: (e: unknown) => void;
+  constructor(limit = 4, onError: (e: unknown) => void = () => {}) {
+    this.limit = limit;
+    this.onError = onError;
+  }
+  push(job: () => Promise<void>): void {
+    const p = (async () => {
+      if (this.active >= this.limit) await new Promise<void>((r) => this.waiting.push(r));
+      this.active++;
+      try {
+        await job();
+      } catch (e) {
+        this.onError(e);
+      } finally {
+        this.active--;
+        this.waiting.shift()?.();
+      }
+    })();
+    this.inflight.add(p);
+    void p.finally(() => this.inflight.delete(p));
+  }
+  async drain(): Promise<void> {
+    while (this.inflight.size) await Promise.allSettled([...this.inflight]);
+  }
+}

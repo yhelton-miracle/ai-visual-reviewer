@@ -113,7 +113,9 @@
       {#each shown as r (r.id)}
         <li class="animate-slide-up">
           <a
-            href="/runs/{r.id}"
+            href={r.status === 'awaiting_plan_approval' || r.status === 'planning'
+              ? `/runs/${r.id}/plan`
+              : `/runs/${r.id}`}
             class="card group flex flex-wrap items-center gap-x-6 gap-y-3 p-4 transition hover:-translate-y-0.5 hover:border-border-strong hover:shadow-lift"
           >
             <div class="flex min-w-0 flex-1 items-center gap-3">

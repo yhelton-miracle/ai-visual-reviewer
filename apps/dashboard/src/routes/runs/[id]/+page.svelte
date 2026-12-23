@@ -312,6 +312,19 @@
       </button>
     </div>
   {/if}
+  {#if ['pending_preview', 'planning', 'awaiting_plan_approval'].includes(s.connection === 'open' && s.status !== 'pending_preview' ? s.status : data.run.status)}
+    <a
+      href="/runs/{data.run.id}/plan"
+      class="card animate-slide-up mt-3 flex items-center gap-3 border-brand/30 bg-brand-soft/60 px-4 py-3 text-sm transition hover:shadow-glow"
+      data-testid="plan-banner"
+    >
+      <Mascot size={32} mood={data.run.status === 'awaiting_plan_approval' ? 'waiting' : 'working'} />
+      <span class="font-medium">
+        {data.run.status === 'awaiting_plan_approval' ? m.plan_ready_banner() : m.plan_waiting_title()}
+      </span>
+      <span class="btn-primary ml-auto h-8 text-xs">{m.plan_ready_cta()}</span>
+    </a>
+  {/if}
   {#if data.runError}
     <div class="mt-3 rounded-xl bg-fail-soft px-3 py-2 text-sm text-fail">{data.runError}</div>
   {/if}

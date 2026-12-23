@@ -1,0 +1,24 @@
+{
+  "name": "@air/github",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc7 -p .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@air/shared": "workspace:*",
+    "@octokit/app": "^16.1.5",
+    "@octokit/rest": "^22.0.1",
+    "@octokit/webhooks": "^14.4.0"
+  },
+  "devDependencies": {
+    "@air/tsconfig": "workspace:*",
+    "msw": "^3.0.13",
+    "vitest": "^5.1.2"
+  }
+}

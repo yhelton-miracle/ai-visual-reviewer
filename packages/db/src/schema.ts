@@ -109,11 +109,16 @@ export interface RunMeta {
   prTitle?: string;
   prBody?: string;
   commitMessages?: string[];
-  changedFiles?: { path: string; status: string }[];
-  routeHints?: { file: string; route: string }[];
+  changedFiles?: { path: string; status: string; kind?: string }[];
+  routeHints?: string[];
   warnings?: string[];
   clickupTaskIds?: string[];
   fromFeatureId?: string;
+  baseBranch?: string;
+  /** Planner's summary of the diff (shown on the plan page). */
+  planSummary?: string;
+  /** Files whose diffs were cut to fit the planner's budget. */
+  truncatedFiles?: string[];
 }
 
 export const runs = pgTable(
