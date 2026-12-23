@@ -301,4 +301,39 @@ describe('Phase 9.4 self-serve runs', () => {
     const mine = await app.inject({ url: '/internal/runs/page?mine=1', headers: as(owner) });
     expect(mine.json().items.map((i: { id: string }) => i.id)).toContain(run!.id);
   });
+
+  it('Phase 9.6: refuses private preview URLs and enforces the active-run quota', async () => {
+    const strict = await buildApp({
+      env: { ...env, ALLOW_PRIVATE_PREVIEW_URLS: false, MAX_ACTIVE_RUNS_PER_WORKSPACE: 1 },
+      db: h.db,
+      logger: false,
+    });
+    try {
+      for (const previewUrl of [
+        'http://127.0.0.1:5174',
+        'http://169.254.169.254/latest',
+        'http://localhost:3000',
+      ]) {
+        const r = await strict.app.inject({
+          method: 'POST',
+          url: '/internal/runs',
+          headers: as(owner),
+          payload: { repoId, branch: 'feat/cart', previewUrl },
+        });
+        expect(r.statusCode).toBe(422);
+        expect(r.json()).toMatchObject({ code: 'unsafe_url' });
+      }
+      // The PR run from the previous test is still active: the workspace is at its limit of 1.
+      const over = await strict.app.inject({
+        method: 'POST',
+        url: '/internal/runs',
+        headers: as(owner),
+        payload: { repoId, branch: 'feat/cart', previewUrl: 'https://8.8.8.8' },
+      });
+      expect(over.statusCode).toBe(429);
+      expect(over.json()).toMatchObject({ code: 'quota' });
+    } finally {
+      await strict.app.close();
+    }
+  });
 });

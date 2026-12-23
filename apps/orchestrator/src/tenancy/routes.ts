@@ -18,6 +18,8 @@ import {
   listPendingInvites,
   listRunsPage,
   listWorkspacesForUser,
+  accountDeletionPlan,
+  deleteAccount,
   membershipRole,
   removeMember,
   renameWorkspace,
@@ -92,6 +94,36 @@ export function tenancyRoutes(
     const u = await actor(db, req, reply);
     if (!u) return reply;
     return { user: { ...publicUser(u), email: u.email }, workspaces: await listWorkspacesForUser(db, u.id) };
+  });
+
+  // Phase 9.6: what deleting the account would do, then the deletion itself (typed login as confirmation).
+  internal.get('/me/deletion', async (req, reply) => {
+    const u = await actor(db, req, reply);
+    if (!u) return reply;
+    return accountDeletionPlan(db, u.id);
+  });
+
+  internal.delete('/me', async (req, reply) => {
+    const u = await actor(db, req, reply);
+    if (!u) return reply;
+    const b = z.object({ confirm: z.string() }).safeParse(req.body);
+    if (!b.success || b.data.confirm !== u.login)
+      return reply.code(400).send({ error: 'Type your login to confirm.' });
+    return guard(reply, async () => {
+      const before = await accountDeletionPlan(db, u.id);
+      // Leave a trace in shared workspaces (the actor id is nulled when the user row goes; the login stays).
+      for (const w of before.leaves)
+        await audit(db, {
+          workspaceId: w.id,
+          actorId: u.id,
+          actorLogin: u.login,
+          action: 'member.account_deleted',
+          target: u.login,
+        });
+      const plan = await deleteAccount(db, u.id);
+      req.log.info({ deletedWorkspaces: plan.deletes.length }, 'account deleted');
+      return { ok: true, deletedWorkspaces: plan.deletes.length, leftWorkspaces: plan.leaves.length };
+    });
   });
 
   internal.post('/workspaces', async (req, reply) => {

@@ -25,6 +25,7 @@ import { signJwt, WORKER_TOKEN_TTL_SEC } from '@air/shared/jwt';
 import { planChange } from './agent/planner.ts';
 import type { LlmClient } from './llm/types.ts';
 import type { LlmResolver, RunLlm } from './llm/resolve.ts';
+import type { NetGuard } from './browser/net-guard.ts';
 import { checkout, type Checkout } from './repo/checkout.ts';
 import { buildDiffContext } from './repo/diff.ts';
 import { DbRecorder } from './run/db-recorder.ts';
@@ -44,6 +45,10 @@ export interface JobDeps {
   executorModel: string;
   /** Beta server features (fallbacks, context editing); off with the scripted client. */
   serverFeatures: boolean;
+  /** Phase 9.6: run trusted repos' auth setup scripts at all (default true). */
+  allowSetupScripts?: boolean;
+  /** Phase 9.6: block browser requests to private addresses (absent = allowed). */
+  netGuard?: NetGuard;
   /** Phase 9.5: per-repo provider, key and models. Without it every run uses `llm` and the env models. */
   llmFor?: LlmResolver;
   orchestratorUrl: string;
@@ -239,6 +244,14 @@ export async function runExecuteJob(d: JobDeps, runId: string, signal?: AbortSig
         meta: { ...run.meta, warnings: [...(run.meta.warnings ?? []), warning] },
       });
       await syncCheck(d, run, repo, 'running', `⚠️ ${warning}`);
+    } else if (d.allowSetupScripts === false) {
+      d.log.warn({ runId }, 'setup script ignored: disabled on this server');
+      const warning =
+        '`auth.setupScript` was not run: setup scripts are disabled on this server (ALLOW_SETUP_SCRIPTS). Scenarios run without the login setup.';
+      await updateRun(d.db, runId, {
+        meta: { ...run.meta, warnings: [...(run.meta.warnings ?? []), warning] },
+      });
+      await syncCheck(d, run, repo, 'running', `⚠️ ${warning}`);
     } else {
       co = await checkout({
         ...(await repoAccess(d, repo)),
@@ -277,6 +290,7 @@ export async function runExecuteJob(d: JobDeps, runId: string, signal?: AbortSig
       secrets,
       ...(setupScriptPath ? { setupScriptPath } : {}),
       serverFeatures: ai.serverFeatures,
+      ...(d.netGuard ? { netGuard: d.netGuard } : {}),
       sinks: [statusSink],
       ...(run.meta.fromFeatureId ? { fromFeatureId: run.meta.fromFeatureId } : {}),
       ...(signal ? { signal } : {}),

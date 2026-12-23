@@ -5,6 +5,7 @@ import type { LlmClient } from '../llm/types.ts';
 import { redactingClient } from '../llm/redact.ts';
 import { RunController, type RunSink } from './controller.ts';
 import type { Recorder } from './recorder.ts';
+import type { NetGuard } from '../browser/net-guard.ts';
 
 export interface ExecuteParams {
   runId: string;
@@ -23,6 +24,8 @@ export interface ExecuteParams {
   fromFeatureId?: string;
   artifactsDir?: string;
   keepArtifacts?: boolean;
+  /** Phase 9.6: block requests to private addresses. */
+  netGuard?: NetGuard;
   /** Called once the controller exists (wire transports, screencast, keyboard…). */
   onController?: (ctl: RunController, session: BrowserSession) => void | Promise<void>;
   signal?: AbortSignal;
@@ -44,6 +47,7 @@ export async function executeRun(
     ...(p.setupScriptPath ? { setupScriptPath: p.setupScriptPath } : {}),
     secrets: p.secrets,
     ...(p.artifactsDir ? { artifactsDir: p.artifactsDir } : {}),
+    ...(p.netGuard ? { netGuard: p.netGuard } : {}),
   });
   const onAbort = () => ctl.gate.abort();
   p.signal?.addEventListener('abort', onAbort, { once: true });

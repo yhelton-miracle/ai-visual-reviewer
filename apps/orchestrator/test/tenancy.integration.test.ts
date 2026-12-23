@@ -277,3 +277,59 @@ describe('Phase 9.1 identity + workspaces', () => {
     ).toMatchObject({ role: null });
   });
 });
+
+describe('Phase 9.6 account deletion', () => {
+  it('deletes solo workspaces with their repos, leaves shared ones, and refuses while last owner', async () => {
+    const dave = await signIn('dave');
+    const erin = await signIn('erin');
+    const personal = dave.workspaces[0]!.id;
+    const repo = await upsertRepo(h.db, { owner: 'dave', name: 'solo', workspaceId: personal });
+    const team = (
+      await app.inject({
+        method: 'POST',
+        url: '/internal/workspaces',
+        headers: as(dave.user.id),
+        payload: { name: 'Dave & Erin' },
+      })
+    ).json().id as string;
+    const inv = await app.inject({
+      method: 'POST',
+      url: `/internal/workspaces/${team}/invites`,
+      headers: as(dave.user.id),
+      payload: { role: 'member' },
+    });
+    const { token } = inv.json() as { token: string };
+    await app.inject({ method: 'POST', url: `/internal/invites/${token}/accept`, headers: as(erin.user.id) });
+
+    const plan = (await app.inject({ url: '/internal/me/deletion', headers: as(dave.user.id) })).json();
+    expect(plan.deletes.map((w: { id: string }) => w.id)).toEqual([personal]);
+    expect(plan.blocked.map((w: { id: string }) => w.id)).toEqual([team]);
+
+    const del = (confirm: string) =>
+      app.inject({ method: 'DELETE', url: '/internal/me', headers: as(dave.user.id), payload: { confirm } });
+    expect((await del('not-dave')).statusCode).toBe(400);
+    expect((await del('dave')).statusCode).toBe(409);
+
+    await app.inject({
+      method: 'PATCH',
+      url: `/internal/workspaces/${team}/members/${erin.user.id}`,
+      headers: as(dave.user.id),
+      payload: { role: 'owner' },
+    });
+    const ok = await del('dave');
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json()).toMatchObject({ deletedWorkspaces: 1, leftWorkspaces: 1 });
+
+    expect((await app.inject({ url: '/internal/me', headers: as(dave.user.id) })).statusCode).toBe(401);
+    const { getRepo } = await import('@air/db');
+    expect(await getRepo(h.db, repo.id)).toBeFalsy();
+    const members = (
+      await app.inject({ url: `/internal/workspaces/${team}/members`, headers: as(erin.user.id) })
+    ).json();
+    expect(members.members.map((m: { login: string }) => m.login)).toEqual(['erin']);
+    const auditLog = (
+      await app.inject({ url: `/internal/workspaces/${team}/audit`, headers: as(erin.user.id) })
+    ).json();
+    expect(JSON.stringify(auditLog)).toContain('member.account_deleted');
+  });
+});

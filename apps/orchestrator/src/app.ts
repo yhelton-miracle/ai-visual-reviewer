@@ -4,8 +4,16 @@ import cors from '@fastify/cors';
 import websocket from '@fastify/websocket';
 import rateLimit from '@fastify/rate-limit';
 import { z } from 'zod';
-import { appendEvent, getRepo, getRun, listRuns, ping, type Db } from '@air/db';
-import { RunStatus, ViewerRole, type AiReviewConfig, type OrchestratorEnv } from '@air/shared';
+import { lookup } from 'node:dns/promises';
+import { appendEvent, getRepo, getRun, listRuns, ping, quotaReason, type Db } from '@air/db';
+import {
+  allowedUnlessProduction,
+  RunStatus,
+  unsafeUrlReason,
+  ViewerRole,
+  type AiReviewConfig,
+  type OrchestratorEnv,
+} from '@air/shared';
 import {
   JwtError,
   signJwt,
@@ -56,6 +64,9 @@ export interface AppDeps {
         | 'SLACK_CLIENT_SECRET'
         | 'CLICKUP_CLIENT_ID'
         | 'CLICKUP_CLIENT_SECRET'
+        | 'ALLOW_PRIVATE_PREVIEW_URLS'
+        | 'MAX_ACTIVE_RUNS_PER_WORKSPACE'
+        | 'MAX_RUNS_PER_DAY_PER_WORKSPACE'
       >
     >;
   db: Db;
@@ -146,7 +157,13 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; h
     dashboardUrl: env.DASHBOARD_URL,
     denylist: env.PRODUCTION_URL_DENYLIST,
     log: app.log,
+    quota: (workspaceId) =>
+      quotaReason(db, workspaceId, {
+        maxActive: env.MAX_ACTIVE_RUNS_PER_WORKSPACE ?? 3,
+        maxPerDay: env.MAX_RUNS_PER_DAY_PER_WORKSPACE ?? 50,
+      }),
   };
+  const allowPrivatePreviews = allowedUnlessProduction(env.ALLOW_PRIVATE_PREVIEW_URLS, env.NODE_ENV);
   // Own encapsulation context: the raw-body JSON parser only applies to the webhook route.
   await app.register(async (scope) => webhookRoutes(scope, triggers));
   await app.register(async (scope) => publicApiRoutes(scope, triggers));
@@ -297,6 +314,13 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; h
         githubApiBase: env.GITHUB_API_BASE,
         platformFallback,
         triggers,
+        // Phase 9.6 SSRF guard: previews must resolve to public addresses (unless explicitly allowed).
+        ...(allowPrivatePreviews
+          ? {}
+          : {
+              checkPreviewUrl: (url: string) =>
+                unsafeUrlReason(url, async (h) => (await lookup(h, { all: true })).map((a) => a.address)),
+            }),
       });
       connectionRoutes(internal, {
         db,

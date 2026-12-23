@@ -11,6 +11,20 @@ const common = {
   DATABASE_URL: z.string().url(),
 };
 
+/**
+ * Phase 9.6 safety switches. Unset means "allowed outside production", so local dev and CI keep working
+ * against localhost previews, while a production deployment is locked down unless the operator opts in.
+ */
+const safety = {
+  /** Allow preview URLs on private/loopback/metadata addresses (SSRF guard off). */
+  ALLOW_PRIVATE_PREVIEW_URLS: bool,
+};
+
+/** Resolves a phase 9.6 switch: an explicit value wins, otherwise on outside production. */
+export function allowedUnlessProduction(flag: boolean | undefined, nodeEnv: string): boolean {
+  return flag ?? nodeEnv !== 'production';
+}
+
 const s3 = {
   S3_ENDPOINT: z.string().url(),
   S3_PUBLIC_ENDPOINT: z.string().url().optional(),
@@ -58,6 +72,10 @@ export const OrchestratorEnv = z.object({
   SLACK_CLIENT_SECRET: z.string().optional(),
   CLICKUP_CLIENT_ID: z.string().optional(),
   CLICKUP_CLIENT_SECRET: z.string().optional(),
+  ...safety,
+  /** Phase 9.6 quotas per workspace (0 = unlimited). */
+  MAX_ACTIVE_RUNS_PER_WORKSPACE: z.coerce.number().int().min(0).default(3),
+  MAX_RUNS_PER_DAY_PER_WORKSPACE: z.coerce.number().int().min(0).default(50),
 });
 export type OrchestratorEnv = z.infer<typeof OrchestratorEnv>;
 
@@ -77,6 +95,13 @@ export const WorkerEnv = z.object({
   GITHUB_API_BASE: z.string().url().default('https://api.github.com'),
   WORKER_PORT: z.coerce.number().default(4200),
   DASHBOARD_URL: z.string().url().default('http://localhost:5180'),
+  ...safety,
+  /**
+   * Run repositories' `auth.setupScript` (trusted repos only). The script is repository code: it runs in a
+   * child process with a clean environment, but on a shared public instance keep this off or isolate
+   * workers (container per job, no network route to internal services).
+   */
+  ALLOW_SETUP_SCRIPTS: bool,
   /** Dev/CI: replay a scripted LLM file instead of calling the API. */
   LLM_SCRIPT: z.string().optional(),
   /** Dev only (ignored in production): auth setup script for `local/*` dev-run repos when verifying specs. */

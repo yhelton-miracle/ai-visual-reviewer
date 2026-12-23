@@ -425,3 +425,101 @@ export async function listRunsPage(db: Db, p: RunPageQuery) {
         : null,
   };
 }
+
+// ---------- Phase 9.6: quotas ----------
+
+const QUOTA_ACTIVE: RunStatus[] = [
+  'pending_preview',
+  'planning',
+  'awaiting_plan_approval',
+  'queued',
+  'running',
+  'paused',
+];
+
+/** Active runs and runs created in the last 24 h, across all repos of a workspace. */
+export async function workspaceRunCounts(db: Db, workspaceId: string) {
+  const [row] = await db
+    .select({
+      active: sql<number>`count(*) filter (where ${inArray(s.runs.status, QUOTA_ACTIVE)})`.mapWith(Number),
+      day: sql<number>`count(*) filter (where ${s.runs.createdAt} > now() - interval '24 hours')`.mapWith(
+        Number,
+      ),
+    })
+    .from(s.runs)
+    .innerJoin(s.repos, eq(s.repos.id, s.runs.repoId))
+    .where(eq(s.repos.workspaceId, workspaceId));
+  return { active: row?.active ?? 0, day: row?.day ?? 0 };
+}
+
+/** Null when a new run is allowed, else the reason (limits of 0 mean unlimited). */
+export async function quotaReason(
+  db: Db,
+  workspaceId: string,
+  limits: { maxActive: number; maxPerDay: number },
+): Promise<string | null> {
+  if (!limits.maxActive && !limits.maxPerDay) return null;
+  const c = await workspaceRunCounts(db, workspaceId);
+  if (limits.maxActive && c.active >= limits.maxActive)
+    return `This workspace already has ${c.active} active runs (limit ${limits.maxActive}). Finish or cancel one first.`;
+  if (limits.maxPerDay && c.day >= limits.maxPerDay)
+    return `This workspace started ${c.day} runs in the last 24 hours (limit ${limits.maxPerDay}). Try again later.`;
+  return null;
+}
+
+// ---------- Phase 9.6: account deletion ----------
+
+export interface DeletionPlan {
+  /** Workspaces where the user is the only member: deleted with their repos, runs and connections. */
+  deletes: { id: string; name: string }[];
+  /** Shared workspaces the user simply leaves. */
+  leaves: { id: string; name: string }[];
+  /** Shared workspaces where the user is the only owner: ownership must be transferred first. */
+  blocked: { id: string; name: string }[];
+}
+
+export async function accountDeletionPlan(db: Db, userId: string): Promise<DeletionPlan> {
+  const mine = await db
+    .select({ id: s.workspaces.id, name: s.workspaces.name, role: s.workspaceMembers.role })
+    .from(s.workspaceMembers)
+    .innerJoin(s.workspaces, eq(s.workspaces.id, s.workspaceMembers.workspaceId))
+    .where(eq(s.workspaceMembers.userId, userId));
+  const plan: DeletionPlan = { deletes: [], leaves: [], blocked: [] };
+  for (const w of mine) {
+    const [c] = await db
+      .select({
+        members: sql<number>`count(*)::int`,
+        owners: sql<number>`count(*) filter (where ${s.workspaceMembers.role} = 'owner')::int`,
+      })
+      .from(s.workspaceMembers)
+      .where(eq(s.workspaceMembers.workspaceId, w.id));
+    const ref = { id: w.id, name: w.name };
+    if ((c?.members ?? 0) <= 1) plan.deletes.push(ref);
+    else if (w.role === 'owner' && (c?.owners ?? 0) <= 1) plan.blocked.push(ref);
+    else plan.leaves.push(ref);
+  }
+  return plan;
+}
+
+/**
+ * Deletes the user: solo workspaces go with everything in them (FK cascades), shared ones are left, and the
+ * user row goes last (memberships cascade; created_by / actor ids become null, audit logins stay).
+ * Refuses (409) while the user is the last owner of a shared workspace.
+ */
+export async function deleteAccount(db: Db, userId: string): Promise<DeletionPlan> {
+  return db.transaction(async (tx) => {
+    const t = tx as unknown as Db;
+    const plan = await accountDeletionPlan(t, userId);
+    if (plan.blocked.length)
+      throw new TenancyError(409, `Transfer ownership first: ${plan.blocked.map((w) => w.name).join(', ')}`);
+    if (plan.deletes.length)
+      await tx.delete(s.workspaces).where(
+        inArray(
+          s.workspaces.id,
+          plan.deletes.map((w) => w.id),
+        ),
+      );
+    await tx.delete(s.users).where(eq(s.users.id, userId));
+    return plan;
+  });
+}

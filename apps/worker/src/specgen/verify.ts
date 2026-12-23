@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BrowserSession } from '../browser/session.ts';
 import type { GeneratedSpec } from './codegen.ts';
+import type { NetGuard } from '../browser/net-guard.ts';
 
 /** Scratch root inside the worker package, so generated specs resolve `@playwright/test` from here. */
 const SCRATCH = join(dirname(fileURLToPath(import.meta.url)), '../../.specgen');
@@ -18,6 +19,7 @@ export interface VerifyOptions {
   secrets?: Map<string, string>;
   allowedOrigins?: string[];
   timeoutMs?: number;
+  netGuard?: NetGuard;
 }
 
 export interface SpecVerdict {
@@ -69,6 +71,7 @@ export async function verifySpecs(specs: GeneratedSpec[], o: VerifyOptions): Pro
     logs: { console() {}, network() {} },
     ...(o.setupScriptPath ? { setupScriptPath: o.setupScriptPath } : {}),
     ...(o.secrets ? { secrets: o.secrets } : {}),
+    ...(o.netGuard ? { netGuard: o.netGuard } : {}),
     artifactsDir: join(dir, 'prime'),
   });
   try {

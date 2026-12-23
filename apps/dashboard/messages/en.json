@@ -556,5 +556,13 @@
   "new_run_how_1": "The AI reads the diff and proposes features and scenarios.",
   "new_run_how_2": "You review and approve the plan.",
   "new_run_how_3": "Watch the browser live, steer it, then submit your review.",
-  "new_run_ai_models": "Pick models for your AI connection"
+  "new_run_ai_models": "Pick models for your AI connection",
+  "account_title": "Account",
+  "account_delete": "Delete account",
+  "account_delete_body": "This permanently deletes your account. Workspaces where you are the only member are deleted with their repositories, runs, evidence and connections. You leave shared workspaces.",
+  "account_will_delete": "{name} will be deleted",
+  "account_will_leave": "You will leave {name}",
+  "account_blocked": "Transfer ownership of {name} first",
+  "account_delete_confirm": "Type {login} to confirm",
+  "login_deleted": "Your account was deleted. Thanks for trying AI Visual Reviewer."
 }

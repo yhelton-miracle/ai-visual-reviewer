@@ -496,3 +496,44 @@ Non-obvious choices made while implementing `IMPLEMENTATION_PLAN.md`, newest las
   adapter can be added behind the same seam if that becomes common.
 - **The base URL is always the catalogue's, never user-configurable.** A user-set base URL would let a
   workspace make the worker POST to internal hosts (SSRF).
+
+### 9.6 Safety for a public instance
+
+- **The safety switches default by environment.** `ALLOW_PRIVATE_PREVIEW_URLS` and `ALLOW_SETUP_SCRIPTS`
+  are on when unset outside production and off when unset in production (`allowedUnlessProduction`). Local
+  dev and CI keep testing `localhost` previews, while a production deploy starts locked down. Operators on
+  a private LAN opt in explicitly.
+- **The SSRF guard has two layers:**
+  1. Orchestrator: a manual run's preview URL must be http(s), must have no credentials, and every address
+     it resolves to must be public. Loopback, RFC 1918, link-local and cloud metadata, CGNAT, ULA, NAT64,
+     multicast and reserved ranges are refused, as are `localhost`, `*.internal` and `*.local`. Refusal:
+     422 `unsafe_url`.
+  2. Worker: `NetGuard` is a Playwright route on every context (priming, scenarios, the setup child). It
+     aborts any request, not only navigations, whose host resolves to a private address. That covers
+     in-page `fetch('http://169.254.169.254')` and redirects into the internal network.
+  - The address checks are pure (`@air/shared/net.ts`) with an injected `lookup`, so the browser bundle
+    never imports `node:dns`.
+  - Known gap: Chromium does its own DNS resolution, so a DNS-rebinding host can still race the check.
+    Production should also deny worker egress to private ranges at the network level. The guard is defence
+    in depth, not the only control.
+- **Setup scripts no longer run in the worker process.** Before, `import()` ran repository code next to
+  `DATABASE_URL` and `SECRETS_ENCRYPTION_KEY`. Now:
+  - A child process (`setup-runner.ts`) gets only `PATH/LANG/TZ/PLAYWRIGHT_BROWSERS_PATH`, a scratch
+    `HOME`/cwd, secrets on stdin and a 120 s timeout. It returns the storageState as a file.
+  - It still requires a trusted repo, and now also `ALLOW_SETUP_SCRIPTS`. A child process is not a sandbox:
+    it can read the filesystem and reach the network. On a shared public instance, keep the switch off or
+    run workers in throwaway containers.
+  - Generated-spec verification already used a clean-env child.
+- **Quotas per workspace:** `MAX_ACTIVE_RUNS_PER_WORKSPACE` (default 3) and
+  `MAX_RUNS_PER_DAY_PER_WORKSPACE` (default 50); 0 means unlimited.
+  - Manual starts get 429 `quota`.
+  - Webhook triggers are skipped with a warning log, so pushes cannot queue unbounded work.
+  - Legacy repos (no workspace) are not limited.
+- **Account deletion:**
+  - `GET /me/deletion` previews the effect, and `DELETE /me` asks for the typed login as confirmation.
+  - Solo workspaces are deleted together with their repos, runs, connections and invites (FK cascades).
+  - In shared workspaces the user leaves; an audit row `member.account_deleted` keeps the login.
+  - The last owner of a shared workspace gets 409 until ownership is transferred.
+  - The dashboard then clears the Auth.js session cookies and the cached user id. Otherwise the next request
+    would silently re-create the account from the still-valid JWT.
+  - Evidence objects in S3 for deleted runs are removed by the retention sweep, not synchronously.

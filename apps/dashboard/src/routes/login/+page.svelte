@@ -63,6 +63,9 @@
             </button>
           </form>
         {/if}
+        {#if data.deleted}
+          <p class="rounded-xl bg-pass-soft p-3 text-sm text-pass" role="status">{m.login_deleted()}</p>
+        {/if}
         {#if data.error}
           <p class="rounded-xl bg-fail-soft p-3 text-sm text-fail" role="alert">{data.error}</p>
         {/if}

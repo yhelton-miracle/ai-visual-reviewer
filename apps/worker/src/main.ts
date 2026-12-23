@@ -3,7 +3,8 @@ import { createServer } from 'node:http';
 import pino from 'pino';
 import { createDb, getRepo, ping, startQueue, storageFromEnv } from '@air/db';
 import { GithubApp } from '@air/github';
-import { JOB_NAMES, loadEnv, RunJob, WorkerEnv } from '@air/shared';
+import { allowedUnlessProduction, JOB_NAMES, loadEnv, RunJob, WorkerEnv } from '@air/shared';
+import { NetGuard } from './browser/net-guard.ts';
 import { AnthropicLlmClient } from './llm/anthropic.ts';
 import { ScriptedLlmClient } from './llm/scripted.ts';
 import { runExecuteJob, runPlanJob, type JobDeps } from './jobs.ts';
@@ -35,6 +36,10 @@ const deps: JobDeps = {
   plannerModel: env.PLANNER_MODEL,
   executorModel: env.EXECUTOR_MODEL,
   serverFeatures: !env.LLM_SCRIPT,
+  allowSetupScripts: allowedUnlessProduction(env.ALLOW_SETUP_SCRIPTS, env.NODE_ENV),
+  ...(allowedUnlessProduction(env.ALLOW_PRIVATE_PREVIEW_URLS, env.NODE_ENV)
+    ? {}
+    : { netGuard: new NetGuard() }),
   // A scripted LLM drives every run in dev/CI; otherwise each run uses its workspace's AI connection.
   ...(env.LLM_SCRIPT
     ? {}

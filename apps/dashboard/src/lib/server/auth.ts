@@ -46,6 +46,11 @@ export async function resolveUserId(i: Identity): Promise<string | null> {
   }
 }
 
+/** Drops cached user ids (after account deletion, so a later sign-in creates a fresh user). */
+export function forgetUserId(uid: string) {
+  for (const [k, v] of uidCache) if (v.id === uid) uidCache.delete(k);
+}
+
 let config: AuthConfig | null = null;
 export function authConfig(): AuthConfig {
   if (config) return config;

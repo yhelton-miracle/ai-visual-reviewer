@@ -556,5 +556,13 @@
   "new_run_how_1": "AIが差分を読み、機能とシナリオを提案します。",
   "new_run_how_2": "あなたが計画を確認・承認します。",
   "new_run_how_3": "ブラウザをライブで見て操作し、レビューを提出します。",
-  "new_run_ai_models": "AI 接続のモデルを選択してください"
+  "new_run_ai_models": "AI 接続のモデルを選択してください",
+  "account_title": "アカウント",
+  "account_delete": "アカウントを削除",
+  "account_delete_body": "アカウントを完全に削除します。あなただけがメンバーのワークスペースは、リポジトリ・ラン・証跡・接続ごと削除されます。共有ワークスペースからは退出します。",
+  "account_will_delete": "{name} は削除されます",
+  "account_will_leave": "{name} から退出します",
+  "account_blocked": "先に {name} のオーナー権限を譲渡してください",
+  "account_delete_confirm": "確認のため {login} と入力してください",
+  "login_deleted": "アカウントを削除しました。ご利用ありがとうございました。"
 }

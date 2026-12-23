@@ -42,6 +42,8 @@ export interface TriggerDeps {
   dashboardUrl: string;
   denylist: string;
   log: { info(o: object, m?: string): void; warn(o: object, m?: string): void };
+  /** Phase 9.6: per-workspace run quota; returns the refusal reason or null. */
+  quota?: (workspaceId: string) => Promise<string | null>;
 }
 
 export const ACTIVE: RunStatus[] = [
@@ -123,6 +125,14 @@ export async function triggerForCommit(
       });
     }
     return null;
+  }
+
+  if (repo.workspaceId && d.quota) {
+    const over = await d.quota(repo.workspaceId);
+    if (over) {
+      d.log.warn({ repo: `${repo.owner}/${repo.name}`, sha: p.headSha, reason: over }, 'run skipped: quota');
+      return null;
+    }
   }
 
   let pr = p.prNumber

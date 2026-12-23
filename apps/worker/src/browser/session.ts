@@ -1,14 +1,67 @@
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { spawn } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { settle } from './settle.ts';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
 import { originAllowed } from '@air/shared';
 import { installOverlayScript } from './overlay.ts';
 import { RefTracker } from './snapshot.ts';
+import type { NetGuard } from './net-guard.ts';
+import { VIEWPORT } from './viewport.ts';
 
-export const VIEWPORT = { width: 1280, height: 800 } as const;
+export { VIEWPORT };
+
+const SETUP_RUNNER = fileURLToPath(new URL('./setup-runner.ts', import.meta.url));
+const SETUP_TIMEOUT_MS = 120_000;
+
+/**
+ * Runs the auth setup script in a child process with a minimal environment (no database URL, keys or
+ * tokens) and returns the storageState it produced. Secrets the script needs arrive on stdin.
+ */
+export async function runSetupScript(o: {
+  setupPath: string;
+  previewUrl: string;
+  headless: boolean;
+  secrets: Record<string, string>;
+  guard: boolean;
+  workDir: string;
+}): Promise<Awaited<ReturnType<BrowserContext['storageState']>>> {
+  const outFile = join(o.workDir, 'setup-state.json');
+  const env: Record<string, string> = { HOME: o.workDir, TMPDIR: o.workDir, NODE_ENV: 'production' };
+  for (const k of ['PATH', 'PLAYWRIGHT_BROWSERS_PATH', 'LANG', 'TZ'])
+    if (process.env[k]) env[k] = process.env[k]!;
+  const child = spawn(process.execPath, [SETUP_RUNNER], {
+    env,
+    cwd: o.workDir,
+    stdio: ['pipe', 'ignore', 'pipe'],
+  });
+  let stderr = '';
+  child.stderr.on('data', (b: Buffer) => {
+    if (stderr.length < 4000) stderr += b.toString('utf8');
+  });
+  const timer = setTimeout(() => child.kill('SIGKILL'), SETUP_TIMEOUT_MS);
+  child.stdin.end(
+    JSON.stringify({
+      setupPath: o.setupPath,
+      previewUrl: o.previewUrl,
+      headless: o.headless,
+      secrets: o.secrets,
+      outFile,
+      guard: o.guard,
+      // The child's HOME is a scratch dir, so it can't find Playwright's browser cache by itself.
+      executablePath: chromium.executablePath(),
+    }),
+  );
+  const code = await new Promise<number | null>((res) => child.on('close', res));
+  clearTimeout(timer);
+  if (code !== 0)
+    throw new Error(
+      `auth setup script failed${code === null ? ` (timed out after ${SETUP_TIMEOUT_MS / 1000}s)` : ''}: ${stderr.trim() || `exit ${code}`}`,
+    );
+  return JSON.parse(await readFile(outFile, 'utf8')) as Awaited<ReturnType<BrowserContext['storageState']>>;
+}
 
 export interface BrowserLogSink {
   console(level: string, text: string, url: string): void;
@@ -24,6 +77,8 @@ export interface SessionOptions {
   setupScriptPath?: string;
   secrets?: Map<string, string>;
   artifactsDir?: string;
+  /** Phase 9.6: blocks requests to private addresses (absent = allowed, e.g. local dev). */
+  netGuard?: NetGuard;
 }
 
 export interface ScenarioPage {
@@ -85,25 +140,30 @@ export class BrowserSession {
    * the optional auth setup script, and keeps the resulting storageState for every scenario context.
    */
   private async prime(setupPath: string | undefined): Promise<void> {
+    if (setupPath) {
+      const workDir = await mkdtemp(join(tmpdir(), 'air-setup-'));
+      try {
+        this.storageState = await runSetupScript({
+          setupPath,
+          previewUrl: this.opts.previewUrl,
+          headless: this.opts.headless,
+          secrets: Object.fromEntries(this.opts.secrets ?? new Map()),
+          guard: Boolean(this.opts.netGuard),
+          workDir,
+        });
+      } finally {
+        await rm(workDir, { recursive: true, force: true });
+      }
+      return;
+    }
     const ctx = await this.browser!.newContext({ viewport: VIEWPORT, baseURL: this.opts.previewUrl });
     try {
+      await this.opts.netGuard?.install(ctx);
       const page = await ctx.newPage();
       await page
         .goto(this.opts.previewUrl, { waitUntil: 'domcontentloaded', timeout: 30_000 })
         .catch(() => undefined);
       await settle(page, 8000);
-      if (!setupPath) {
-        this.storageState = await ctx.storageState();
-        return;
-      }
-      const path = setupPath;
-      const mod = (await import(pathToFileURL(path).href)) as { default?: unknown };
-      if (typeof mod.default !== 'function')
-        throw new Error(`auth setup script ${path} must export a default function`);
-      await (mod.default as (p: Page, s: Record<string, string>) => Promise<void>)(
-        page,
-        Object.fromEntries(this.opts.secrets ?? new Map()),
-      );
       this.storageState = await ctx.storageState();
     } finally {
       await ctx.close();
@@ -126,6 +186,9 @@ export class BrowserSession {
       ...(this.storageState ? { storageState: this.storageState } : {}),
     });
     await installOverlayScript(context);
+    await this.opts.netGuard?.install(context, (url) =>
+      this.opts.logs.network('GET', url, null, 'blocked: private network address'),
+    );
     await context.tracing.start({ screenshots: true, snapshots: true, sources: false });
 
     const sp: ScenarioPage = {

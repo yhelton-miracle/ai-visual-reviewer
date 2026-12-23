@@ -246,7 +246,17 @@ const as = (uid: string, init: RequestInit = {}): RequestInit => ({
 });
 const ws = (id: string) => `/workspaces/${encodeURIComponent(id)}`;
 
+const WsRef = z.object({ id: z.string(), name: z.string() });
+export const DeletionPlan = z.object({
+  deletes: z.array(WsRef),
+  leaves: z.array(WsRef),
+  blocked: z.array(WsRef),
+});
+
 export const tenancy = {
+  deletionPlan: (uid: string) => call('/me/deletion', DeletionPlan, as(uid)),
+  deleteAccount: (uid: string, confirm: string) =>
+    call('/me', z.object({ ok: z.boolean() }), as(uid, json('DELETE', { confirm }))),
   me: (uid: string) =>
     call(
       '/me',

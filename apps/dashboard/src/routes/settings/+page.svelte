@@ -1,10 +1,12 @@
 <script lang="ts">
-  import { ChevronRight, FolderGit2, ShieldCheck } from '@lucide/svelte';
+  import { ChevronRight, FolderGit2, ShieldCheck, TriangleAlert, Trash2, UserRound } from '@lucide/svelte';
   import { m } from '#lib/paraglide/messages.js';
   import Mascot from '#lib/components/Mascot.svelte';
+  import { enhanced } from '#lib/ui/enhance.ts';
   import type { PageProps } from './$types';
 
-  let { data }: PageProps = $props();
+  let { data, form }: PageProps = $props();
+  let confirm = $state('');
 </script>
 
 <svelte:head><title>{m.settings_title()} · {m.app_name()}</title></svelte:head>
@@ -43,5 +45,53 @@
         </li>
       {/each}
     </ul>
+  {/if}
+
+  {#if data.deletion}
+    <h2 class="mt-10 mb-2 text-xs font-semibold tracking-wide text-faint uppercase">{m.account_title()}</h2>
+    <section class="card border-fail/30 p-5" data-testid="account-danger">
+      <div class="flex items-center gap-2 text-fail">
+        <TriangleAlert class="h-5 w-5" />
+        <h3 class="font-semibold">{m.account_delete()}</h3>
+      </div>
+      <p class="mt-2 text-sm text-muted">{m.account_delete_body()}</p>
+      <ul class="mt-3 grid gap-1.5 text-sm">
+        {#each data.deletion.deletes as w (w.id)}
+          <li class="flex items-center gap-2">
+            <Trash2 class="h-4 w-4 text-fail" />{m.account_will_delete({ name: w.name })}
+          </li>
+        {/each}
+        {#each data.deletion.leaves as w (w.id)}
+          <li class="flex items-center gap-2">
+            <UserRound class="h-4 w-4 text-muted" />{m.account_will_leave({ name: w.name })}
+          </li>
+        {/each}
+        {#each data.deletion.blocked as w (w.id)}
+          <li class="flex items-center gap-2 text-warn">
+            <TriangleAlert class="h-4 w-4" />
+            <a class="underline" href="/workspaces/{w.id}">{m.account_blocked({ name: w.name })}</a>
+          </li>
+        {/each}
+      </ul>
+      <form method="POST" action="?/deleteAccount" {@attach enhanced()} class="mt-4 grid gap-2">
+        <label class="grid max-w-sm gap-1.5 text-sm">
+          {m.account_delete_confirm({ login: data.login })}
+          <input
+            class="input"
+            name="confirm"
+            bind:value={confirm}
+            placeholder={data.login}
+            autocomplete="off"
+          />
+        </label>
+        {#if form?.error}<p class="text-sm text-fail" role="alert">{form.error}</p>{/if}
+        <button
+          class="btn-primary w-fit bg-fail hover:bg-fail"
+          disabled={confirm !== data.login || data.deletion.blocked.length > 0}
+        >
+          <Trash2 class="h-4 w-4" />{m.account_delete()}
+        </button>
+      </form>
+    </section>
   {/if}
 </div>

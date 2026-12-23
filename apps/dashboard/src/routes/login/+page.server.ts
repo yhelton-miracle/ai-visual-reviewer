@@ -13,5 +13,6 @@ export const load: PageServerLoad = ({ locals, url }) => {
     csrfToken: locals.csrfToken,
     next: safeNext,
     error: url.searchParams.get('error'),
+    deleted: url.searchParams.get('deleted') === '1',
   };
 };

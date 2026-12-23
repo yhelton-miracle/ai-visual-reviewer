@@ -351,6 +351,8 @@ export function repoRoutes(internal: FastifyInstance, d: RepoRouteDeps) {
       const ssrf = d.checkPreviewUrl ? await d.checkPreviewUrl(previewUrl) : null;
       if (ssrf) return reply.code(422).send({ error: ssrf, code: 'unsafe_url' });
       const { repo, config, target } = pf;
+      const over = d.triggers.quota && repo.workspaceId ? await d.triggers.quota(repo.workspaceId) : null;
+      if (over) return reply.code(429).send({ error: over, code: 'quota' });
       const run = await createRun(db, {
         repoId: repo.id,
         branch: target.branch,

@@ -142,7 +142,7 @@ export async function runSpecsJob(d: JobDeps, runId: string, hooks: SpecsJobHook
       const r = await hooks.resolveSetup(run);
       setupScriptPath = r.path;
       disposeSetup = r.dispose;
-    } else if (config.auth.setupScript && repo.trusted) {
+    } else if (config.auth.setupScript && repo.trusted && d.allowSetupScripts !== false) {
       const { cloneUrl, token } = await repoAccess(d, repo);
       co = await checkout({
         cloneUrl,
@@ -158,6 +158,7 @@ export async function runSpecsJob(d: JobDeps, runId: string, hooks: SpecsJobHook
       ...(setupScriptPath ? { setupScriptPath } : {}),
       secrets,
       allowedOrigins: config.allowedOrigins,
+      ...(d.netGuard ? { netGuard: d.netGuard } : {}),
     });
     const byId = new Map(verdicts.map((v) => [v.planScenarioId, v]));
     const rows = await replaceGeneratedSpecs(
