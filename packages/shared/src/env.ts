@@ -1,0 +1,92 @@
+import { z } from 'zod';
+
+const bool = z
+  .enum(['true', 'false', '1', '0'])
+  .transform((v) => v === 'true' || v === '1')
+  .optional();
+
+const common = {
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  LOG_LEVEL: z.enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal']).default('info'),
+  DATABASE_URL: z.string().url(),
+};
+
+const s3 = {
+  S3_ENDPOINT: z.string().url(),
+  S3_PUBLIC_ENDPOINT: z.string().url().optional(),
+  S3_REGION: z.string().default('us-east-1'),
+  S3_BUCKET: z.string().min(1),
+  S3_ACCESS_KEY: z.string().min(1),
+  S3_SECRET_KEY: z.string().min(1),
+};
+
+const github = {
+  GITHUB_APP_ID: z.string().optional(),
+  GITHUB_PRIVATE_KEY: z.string().optional(),
+  GITHUB_WEBHOOK_SECRET: z.string().optional(),
+};
+
+export const OrchestratorEnv = z.object({
+  ...common,
+  ...s3,
+  ...github,
+  PORT: z.coerce.number().default(4100),
+  HOST: z.string().default('0.0.0.0'),
+  JWT_SECRET: z.string().min(32),
+  SECRETS_ENCRYPTION_KEY: z.string().regex(/^[0-9a-fA-F]{64}$/, 'must be 32 bytes hex'),
+  ORCHESTRATOR_URL: z.string().url(),
+  DASHBOARD_URL: z.string().url(),
+  /** Shared secret the dashboard server uses to call the orchestrator on behalf of a signed-in user. */
+  INTERNAL_API_SECRET: z.string().min(32),
+  SLACK_BOT_TOKEN: z.string().optional(),
+  SLACK_API_BASE: z.string().url().default('https://slack.com/api'),
+  CLICKUP_API_TOKEN: z.string().optional(),
+  CLICKUP_API_BASE: z.string().url().default('https://api.clickup.com/api/v2'),
+  GITHUB_API_BASE: z.string().url().default('https://api.github.com'),
+  PRODUCTION_URL_DENYLIST: z.string().default(''),
+  ARTIFACT_RETENTION_DAYS: z.coerce.number().default(30),
+  RUN_DEV_SEED: bool,
+});
+export type OrchestratorEnv = z.infer<typeof OrchestratorEnv>;
+
+export const WorkerEnv = z.object({
+  ...common,
+  ...s3,
+  ...github,
+  ANTHROPIC_API_KEY: z.string().optional(),
+  PLANNER_MODEL: z.string().default('claude-opus-5-5'),
+  EXECUTOR_MODEL: z.string().default('claude-sonnet-5-5'),
+  ORCHESTRATOR_URL: z.string().url(),
+  WORKER_SHARED_SECRET: z.string().min(32),
+  SECRETS_ENCRYPTION_KEY: z.string().regex(/^[0-9a-fA-F]{64}$/),
+  HEADLESS: bool,
+  GITHUB_API_BASE: z.string().url().default('https://api.github.com'),
+  WORKER_PORT: z.coerce.number().default(4200),
+});
+export type WorkerEnv = z.infer<typeof WorkerEnv>;
+
+export const DashboardEnv = z.object({
+  ORCHESTRATOR_URL: z.string().url(),
+  PUBLIC_ORCHESTRATOR_WS_URL: z.string().optional(),
+  INTERNAL_API_SECRET: z.string().min(32),
+  AUTH_SECRET: z.string().min(16),
+  GITHUB_CLIENT_ID: z.string().optional(),
+  GITHUB_CLIENT_SECRET: z.string().optional(),
+  /** Dev only: sign in without GitHub as this login, with write access. */
+  DEV_LOGIN: z.string().optional(),
+});
+export type DashboardEnv = z.infer<typeof DashboardEnv>;
+
+export class EnvError extends Error {}
+
+export function loadEnv<S extends z.ZodType>(
+  schema: S,
+  source: Record<string, string | undefined> = process.env,
+): z.infer<S> {
+  const r = schema.safeParse(source);
+  if (!r.success) {
+    const lines = r.error.issues.map((i) => `  ${i.path.join('.')}: ${i.message}`);
+    throw new EnvError(`Invalid environment:\n${lines.join('\n')}`);
+  }
+  return r.data;
+}

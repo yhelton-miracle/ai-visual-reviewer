@@ -1,0 +1,30 @@
+# Decisions log
+
+Non-obvious choices made while implementing `IMPLEMENTATION_PLAN.md`, newest last.
+
+## Phase 1
+
+- **TypeScript 7 + tools that need the TS JS API.** TS 7 is the native compiler and has no classic JS API, which
+  typescript-eslint, svelte-check and drizzle-kit need. The repo's `typescript` dependency is
+  `npm:@typescript/typescript6` (Microsoft's official compat package). The TS 7 compiler is installed as
+  `typescript7` and exposed as the `tsc7` bin by `@air/tsconfig`; every Node package's `typecheck` runs `tsc7`.
+  SvelteKit apps typecheck with `svelte-check` (TS 6 API), which is what SvelteKit 3 supports.
+- **No build step for Node packages.** Node 26 strips types natively, so `@air/shared`, `@air/db`, the
+  orchestrator and the worker run `.ts` directly (`erasableSyntaxOnly`, `.ts` import extensions). Workspace
+  packages export `./src/index.ts`; Vite (dashboard) consumes the same sources.
+- **zod 4 built-in JSON Schema.** `zod-to-json-schema` does not support zod 4; tool input schemas use
+  `z.toJSONSchema()` instead (same output purpose, one less dependency).
+- **Nested config defaults use `.prefault({})`** (zod 4) so partially specified sections still get inner defaults.
+- **Local S3 = RustFS, not MinIO.** MinIO stopped publishing public Docker images (pull is denied), so local dev
+  uses `rustfs/rustfs` (MinIO-compatible, Apache-2.0) + `amazon/aws-cli` for bucket/CORS/lifecycle init.
+  Code only uses the generic S3 API, so production can use any S3 provider.
+- **Ports.** Postgres 5433, S3 9100 (console 9101), orchestrator 4100, worker health 4200, dashboard 5180,
+  demo-target 5174 — chosen to avoid common local conflicts (5432, 9000, 5173).
+- **SvelteKit 3 conventions.** Config lives in `sveltekit({...})` inside `vite.config.ts` (no `svelte.config.js`),
+  `#lib` subpath imports replace `$lib`, `class:` directives are deprecated (use `class={[…, {…}]}`).
+- **Demo target state** is in-memory per browser session (cookie `sid`), so parallel runs never interfere. The
+  intentional bug (`?bug=1`, sticky for the session) drops the note title on create/edit.
+- **Extra tables/columns** beyond §4: `api_tokens` (hashed repo tokens for `POST /api/runs`),
+  `webhook_deliveries` (dedupe), `repos.trusted`/`default_config`, `runs.meta` (PR text, changed files, route
+  hints, warnings), `runs.heartbeat_at` (stale-run reaper), `actions.during_takeover`/`result`,
+  `deliveries.external_data` (Slack ts per thread reply, ClickUp comment ids, GitHub review id).

@@ -1,0 +1,12 @@
+node_modules
+dist
+build
+.svelte-kit
+.turbo
+.env
+*.log
+coverage
+test-results
+playwright-report
+.artifacts
+src/lib/paraglide

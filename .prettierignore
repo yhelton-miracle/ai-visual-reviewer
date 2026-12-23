@@ -1,0 +1,10 @@
+node_modules
+dist
+build
+.svelte-kit
+.turbo
+pnpm-lock.yaml
+**/drizzle/meta
+**/paraglide
+docs
+*.md

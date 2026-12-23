@@ -1,0 +1,24 @@
+{
+  "name": "@air/shared",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./report": "./src/report/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc7 -p .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "picomatch": "^4.0.7",
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@air/tsconfig": "workspace:*",
+    "@types/picomatch": "^4.0.3",
+    "vitest": "^5.1.2"
+  }
+}

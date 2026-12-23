@@ -1,0 +1,47 @@
+name: ai-visual-review
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: air
+      POSTGRES_PASSWORD: air
+      POSTGRES_DB: air
+    ports: ['5433:5432']
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U air -d air']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # S3-compatible storage for local dev. MinIO no longer publishes public images; RustFS is a
+  # MinIO-compatible drop-in (see docs/DECISIONS.md). Production uses any S3 provider.
+  s3:
+    image: rustfs/rustfs:latest
+    environment:
+      RUSTFS_ACCESS_KEY: airminio
+      RUSTFS_SECRET_KEY: airminio-secret
+      RUSTFS_CONSOLE_ENABLE: 'true'
+    ports: ['9100:9000', '9101:9001']
+    volumes: [s3data:/data]
+    command: ['/data']
+
+  s3-init:
+    image: amazon/aws-cli:latest
+    depends_on: [s3]
+    restart: 'no'
+    environment:
+      AWS_ACCESS_KEY_ID: airminio
+      AWS_SECRET_ACCESS_KEY: airminio-secret
+      AWS_DEFAULT_REGION: us-east-1
+    volumes: ['./docker/s3:/s3:ro']
+    entrypoint: ['/bin/sh', '/s3/init.sh']
+
+  demo-target:
+    profiles: [demo]
+    build: { context: ., dockerfile: docker/demo-target.Dockerfile }
+    ports: ['5174:5174']
+
+volumes:
+  pgdata:
+  s3data:

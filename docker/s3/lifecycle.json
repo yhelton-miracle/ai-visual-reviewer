@@ -1,0 +1,10 @@
+{
+  "Rules": [
+    {
+      "ID": "artifact-retention",
+      "Status": "Enabled",
+      "Filter": { "Prefix": "runs/" },
+      "Expiration": { "Days": 30 }
+    }
+  ]
+}
