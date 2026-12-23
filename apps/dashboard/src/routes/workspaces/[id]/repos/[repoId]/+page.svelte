@@ -8,6 +8,7 @@
     Unplug,
     ArrowLeft,
     Lock,
+    Settings,
   } from '@lucide/svelte';
   import { m } from '#lib/paraglide/messages.js';
   import StatusBadge from '#lib/components/StatusBadge.svelte';
@@ -29,10 +30,20 @@
     >
       <ArrowLeft class="h-4 w-4" />{m.repos_title()}
     </a>
-    <h1 class="mt-2 flex items-center gap-2 text-2xl font-bold tracking-tight">
-      {data.repo.fullName}
-      {#if data.repo.private}<Lock class="h-4 w-4 text-faint" />{/if}
-    </h1>
+    <div class="mt-2 flex flex-wrap items-center gap-3">
+      <h1 class="flex items-center gap-2 text-2xl font-bold tracking-tight">
+        {data.repo.fullName}
+        {#if data.repo.private}<Lock class="h-4 w-4 text-faint" />{/if}
+      </h1>
+      <!-- Login secrets, trust and integrations live on the repository settings page. -->
+      <a
+        href={`/settings/repos/${data.repo.id}`}
+        class="btn-ghost ml-auto h-8 px-2 text-sm"
+        data-testid="repo-settings-link"
+      >
+        <Settings class="h-4 w-4" />{m.repo_settings_link()}
+      </a>
+    </div>
   </div>
 
   {#if !data.connected}

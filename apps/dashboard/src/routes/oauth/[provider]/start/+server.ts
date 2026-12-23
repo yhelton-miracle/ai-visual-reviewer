@@ -1,4 +1,5 @@
-import { error, redirect } from '@sveltejs/kit';
+import { error } from '@sveltejs/kit';
+import { externalRedirect } from '#lib/server/http.ts';
 import { z } from 'zod';
 import { tenancy } from '#lib/server/orchestrator.ts';
 import { newState, OAUTH_COOKIE, pkce, type OAuthState } from '#lib/server/oauth.ts';
@@ -60,5 +61,5 @@ export const GET: RequestHandler = async (event) => {
     sameSite: 'lax',
     maxAge: 600,
   });
-  redirect(303, target.toString());
+  return externalRedirect(303, target.toString());
 };

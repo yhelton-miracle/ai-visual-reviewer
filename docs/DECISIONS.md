@@ -590,3 +590,11 @@ Non-obvious choices made while implementing `IMPLEMENTATION_PLAN.md`, newest las
   default for closed and merged PRs, and *Any PR by number* lets you test those, for example to replay
   past work against a local environment.
 
+- **Found by the first real run (kiroql PR #5335 on a local environment, Claude Code subscription):**
+  - SvelteKit 3's `redirect()` refuses other origins, so feedback screenshot links (presigned storage
+    URLs) returned 500 and OAuth starts (Slack, ClickUp, OpenRouter) would have failed the same way. Both now
+    use `externalRedirect()` (`lib/server/http.ts`), which only allows http(s).
+  - The final review offered GitHub as a destination for quiet runs. Delivery already skipped it, but the
+    page must not suggest otherwise: `resolveDestinations` now locks GitHub off with the reason.
+  - `codex login status` prints to stderr, so `execCli` falls back to stderr when stdout is empty.
+  - The workspace repository page now links to its settings page, where login secrets are set.

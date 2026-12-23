@@ -35,9 +35,13 @@ test('new workspace: checklist → connections → repositories → run wizard �
   await page.waitForURL(`/workspaces/${ws.id}/repos`);
   await expect(page.getByTestId('add-repo')).toBeVisible();
 
-  // Step 4 → the wizard asks for a repository first.
+  // Step 4 → the wizard lists repositories from every workspace of the user; the new one adds none. With no
+  // repositories at all (a fresh database) it asks for one first.
   await page.goto('/runs/new');
-  await expect(page.getByRole('link', { name: 'Add repository' })).toBeVisible();
+  const addRepo = page.getByRole('link', { name: 'Add repository' });
+  const repoList = page.locator('main ul li button');
+  await expect(addRepo.or(repoList.first())).toBeVisible();
+  await expect(repoList.filter({ hasText: name })).toHaveCount(0);
 
   // Dismiss hides the checklist for this workspace only.
   await page.goto('/');

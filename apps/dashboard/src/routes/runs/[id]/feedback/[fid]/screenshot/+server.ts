@@ -1,4 +1,5 @@
-import { error, redirect } from '@sveltejs/kit';
+import { error } from '@sveltejs/kit';
+import { externalRedirect } from '#lib/server/http.ts';
 import { orchestrator, OrchestratorError } from '#lib/server/orchestrator.ts';
 import { runAccess } from '#lib/server/guard.ts';
 import type { RequestHandler } from './$types';
@@ -16,5 +17,5 @@ export const GET: RequestHandler = async (event) => {
     if (e instanceof OrchestratorError && e.status === 404) error(404, 'No screenshot');
     throw e;
   }
-  redirect(302, url);
+  return externalRedirect(302, url);
 };

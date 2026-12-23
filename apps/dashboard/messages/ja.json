@@ -593,5 +593,6 @@
   "new_run_report": "GitHub に報告",
   "new_run_report_on": "PR にコミットステータスを設定し、提出時にレビューを投稿します。",
   "new_run_report_off": "GitHub には何も書き込みません（ステータス・コメントなし）。結果はこのダッシュボードにのみ残ります。",
-  "new_run_report_closed": " この PR は {state} のため、既定で報告オフです。"
+  "new_run_report_closed": " この PR は {state} のため、既定で報告オフです。",
+  "repo_settings_link": "設定・ログイン用シークレット"
 }

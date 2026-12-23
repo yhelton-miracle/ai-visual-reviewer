@@ -157,7 +157,9 @@ export async function resolveDestinations(ctx: ReviewContext, runId: string): Pr
     (!!ctx.gitAccess && !!(await ctx.gitAccess(repo).catch(() => null)));
   if (!ghConnected)
     ghWarnings.push('GitHub is not connected (install the GitHub App or add a GitHub connection).');
-  const ghAvailable = cfg.report.github.enabled && ghConnected;
+  // Phase 9.8 quiet runs ("Report to GitHub" off) never write to GitHub, so the destination is locked off.
+  const quiet = run.meta.quiet === true;
+  const ghAvailable = cfg.report.github.enabled && ghConnected && !quiet;
   const ghLabel = run.prNumber
     ? `PR #${run.prNumber}${cfg.report.github.mode === 'review' ? ' (as a review)' : ''}`
     : `No PR — will comment on commit ${run.headSha.slice(0, 7)}`;
@@ -226,7 +228,11 @@ export async function resolveDestinations(ctx: ReviewContext, runId: string): Pr
       available: ghAvailable,
       enabled: ghAvailable,
       label: ghLabel,
-      warnings: cfg.report.github.enabled ? ghWarnings : ['Disabled in .ai-review.yml.'],
+      warnings: quiet
+        ? ['Off for this run: it was started with “Report to GitHub” off.']
+        : cfg.report.github.enabled
+          ? ghWarnings
+          : ['Disabled in .ai-review.yml.'],
     },
     clickup: {
       target: 'clickup',

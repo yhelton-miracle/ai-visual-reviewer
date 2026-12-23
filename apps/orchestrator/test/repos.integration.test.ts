@@ -358,5 +358,14 @@ describe('Phase 9.4 self-serve runs', () => {
     const run = await getRun(h.db, r.json().runId);
     expect(run!.meta.quiet).toBe(true);
     expect(statuses.length).toBe(before); // no commit status posted
+    // The final review offers no GitHub destination for a quiet run.
+    const dest = await app.inject({
+      method: 'GET',
+      url: `/internal/runs/${r.json().runId}/review/destinations`,
+      headers: as(owner),
+    });
+    expect(dest.statusCode).toBe(200);
+    expect(dest.json().github).toMatchObject({ available: false, enabled: false });
+    expect(dest.json().github.warnings[0]).toMatch(/Report to GitHub/);
   });
 });

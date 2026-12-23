@@ -593,5 +593,6 @@
   "new_run_report": "Report to GitHub",
   "new_run_report_on": "Sets a commit status on the PR and posts the review when you submit.",
   "new_run_report_off": "Nothing is written to GitHub: no status, no comment. Results stay in this dashboard.",
-  "new_run_report_closed": " This PR is {state}, so reporting is off by default."
+  "new_run_report_closed": " This PR is {state}, so reporting is off by default.",
+  "repo_settings_link": "Settings & login secrets"
 }
