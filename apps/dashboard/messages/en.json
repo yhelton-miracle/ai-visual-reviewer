@@ -564,5 +564,17 @@
   "account_will_leave": "You will leave {name}",
   "account_blocked": "Transfer ownership of {name} first",
   "account_delete_confirm": "Type {login} to confirm",
-  "login_deleted": "Your account was deleted. Thanks for trying AI Visual Reviewer."
+  "login_deleted": "Your account was deleted. Thanks for trying AI Visual Reviewer.",
+  "start_title": "Get started",
+  "start_subtitle": "{done} of {total} done. Four steps to your first AI-reviewed pull request.",
+  "start_dismiss": "Hide for this workspace",
+  "start_go": "Do it now",
+  "start_ai_title": "Connect an AI provider",
+  "start_ai_body": "Claude, OpenAI, Gemini or OpenRouter. Your key, encrypted, never shown again.",
+  "start_git_title": "Connect GitHub",
+  "start_git_body": "Sign in with GitHub, install the App, or add a fine-grained token.",
+  "start_repo_title": "Add a repository",
+  "start_repo_body": "Pick one you can push to. We verify access before adding it.",
+  "start_run_title": "Start your first run",
+  "start_run_body": "Choose a PR, confirm the preview URL, approve the plan, watch it test."
 }

@@ -564,5 +564,17 @@
   "account_will_leave": "{name} から退出します",
   "account_blocked": "先に {name} のオーナー権限を譲渡してください",
   "account_delete_confirm": "確認のため {login} と入力してください",
-  "login_deleted": "アカウントを削除しました。ご利用ありがとうございました。"
+  "login_deleted": "アカウントを削除しました。ご利用ありがとうございました。",
+  "start_title": "はじめに",
+  "start_subtitle": "{total} 件中 {done} 件完了。4 ステップで最初の AI レビューを実行できます。",
+  "start_dismiss": "このワークスペースでは非表示",
+  "start_go": "今すぐ設定",
+  "start_ai_title": "AI プロバイダーを接続",
+  "start_ai_body": "Claude・OpenAI・Gemini・OpenRouter。キーは暗号化され、再表示されません。",
+  "start_git_title": "GitHub を接続",
+  "start_git_body": "GitHub でサインイン、App をインストール、または fine-grained トークンを追加。",
+  "start_repo_title": "リポジトリを追加",
+  "start_repo_body": "プッシュ権限のあるリポジトリを選択。追加前に権限を確認します。",
+  "start_run_title": "最初のランを開始",
+  "start_run_body": "PR を選び、プレビュー URL を確認し、計画を承認してテストを見守ります。"
 }

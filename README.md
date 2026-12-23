@@ -21,7 +21,7 @@ push ─▶ GitHub App webhook ─▶ orchestrator ─▶ plan_run (diff → Cla
 | `apps/demo-target` | Small notes app to test against (`?bug=1` turns on an intentional bug) |
 | `packages/shared` | zod schemas: config, plan, WebSocket protocol, review renderers |
 | `packages/db` | Drizzle schema and migrations, pg-boss queue, S3 storage, encrypted secrets |
-| `packages/github` | GitHub App helpers: check runs, comments, spec PRs |
+| `packages/github` | Git provider access (GitHub App or token), check runs / commit statuses, comments, spec PRs |
 
 Node 26 runs TypeScript directly, so the Node apps have no build step. Design choices are recorded in [docs/DECISIONS.md](docs/DECISIONS.md), and the security model in [docs/SECURITY.md](docs/SECURITY.md).
 
@@ -154,6 +154,45 @@ jobs:
 
 ---
 
+## Self-serve mode (anyone can test their projects)
+
+The dashboard is multi-tenant. Nobody has to touch the server to start testing:
+
+1. **Sign in** with GitHub (or Google when `GOOGLE_CLIENT_ID/SECRET` are set). Every user gets a personal
+   workspace, and can create team workspaces and invite people with single-use links. Roles are
+   viewer < member < admin < owner.
+2. **Connect an AI provider** in *Workspace → Connections*:
+   - Claude, OpenAI, Gemini, or OpenRouter (one-click sign-in, gives access to every model family).
+   - Keys are verified, encrypted with AES-256-GCM and never shown again; only the last 4 characters are
+     displayed.
+   - A repository can override the workspace's provider.
+3. **Connect GitHub:** sign in with GitHub, install the GitHub App on the repo, or paste a fine-grained
+   token (Contents: read, Pull requests: read and write, Commit statuses: read and write, Deployments:
+   read). With a token the PR shows a commit status instead of a check run.
+4. **Add a repository** in *Workspace → Repositories*. You need push access, which is verified with your
+   GitHub sign-in or the workspace token.
+5. **Start a run** with *New run*:
+   1. Pick a PR or a branch.
+   2. Confirm the preview URL, which is detected from GitHub Deployments or preview statuses, or pasted.
+   3. Approve the plan and watch it test.
+
+   Runs are listed with filters and keyset pagination.
+6. **Optionally connect Slack and ClickUp** for review delivery, by token or by OAuth when the operator has
+   set `SLACK_CLIENT_ID/SECRET` or `CLICKUP_CLIENT_ID/SECRET`.
+
+The home page shows a getting-started checklist until these steps are done.
+
+### Running a public instance
+
+- Keep `PLATFORM_FALLBACK_CREDENTIALS=false` so users bring their own keys and don't spend yours.
+- Leave `ALLOW_PRIVATE_PREVIEW_URLS` and `ALLOW_SETUP_SCRIPTS` unset in production, which means refused.
+  Also block worker egress to private ranges at the network level.
+- Tune `MAX_ACTIVE_RUNS_PER_WORKSPACE` and `MAX_RUNS_PER_DAY_PER_WORKSPACE`.
+- Never set `DEV_LOGIN`.
+- Read [docs/SECURITY.md](docs/SECURITY.md#phase-9-multi-tenant-production) before going live.
+
+---
+
 ## Deploy
 
 `docker-compose.prod.yml` is a single-host example:
@@ -178,11 +217,17 @@ Put a TLS reverse proxy in front of `:4100` (orchestrator, including WebSockets)
 | `SECRETS_ENCRYPTION_KEY` | orchestrator, worker | 64 hex chars; encrypts repo secrets (AES-256-GCM) |
 | `AUTH_SECRET`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | dashboard | sign-in |
 | `GITHUB_APP_ID`, `GITHUB_PRIVATE_KEY`, `GITHUB_WEBHOOK_SECRET` | orchestrator, worker | GitHub App |
-| `ANTHROPIC_API_KEY`, `PLANNER_MODEL`, `EXECUTOR_MODEL` | worker | defaults `claude-opus-5-5` / `claude-sonnet-5-5` |
+| `ANTHROPIC_API_KEY`, `PLANNER_MODEL`, `EXECUTOR_MODEL` | worker | platform key for legacy repos (and fallback); workspace repos use their own AI connection |
 | `SLACK_BOT_TOKEN`, `CLICKUP_API_TOKEN` | **orchestrator only** | review delivery |
 | `ORCHESTRATOR_URL`, `DASHBOARD_URL`, `PUBLIC_ORCHESTRATOR_WS_URL` | all | public URLs (`wss://` in production) |
 | `PRODUCTION_URL_DENYLIST` | orchestrator | e.g. `https://app.acme.io,*.acme.io`: runs against these are refused |
 | `ARTIFACT_RETENTION_DAYS` | orchestrator | S3 lifecycle rule for `runs/` (default 30) |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | dashboard | optional Google sign-in |
+| `SLACK_CLIENT_ID/SECRET`, `CLICKUP_CLIENT_ID/SECRET` | orchestrator | optional one-click connections (redirect `…/oauth/<provider>/callback`) |
+| `PLATFORM_FALLBACK_CREDENTIALS` | orchestrator, worker | lend server tokens to workspaces without connections (default off) |
+| `MAX_ACTIVE_RUNS_PER_WORKSPACE`, `MAX_RUNS_PER_DAY_PER_WORKSPACE` | orchestrator | quotas (defaults 3 / 50, 0 = unlimited) |
+| `ALLOW_PRIVATE_PREVIEW_URLS` | orchestrator, worker | SSRF guard off; unset = allowed outside production only |
+| `ALLOW_SETUP_SCRIPTS` | worker | run trusted repos' `auth.setupScript`; unset = allowed outside production only |
 
 Probes: `GET /healthz` (liveness) and `GET /readyz` (Postgres) on the orchestrator (`:4100`) and the worker (`:4200`).
 

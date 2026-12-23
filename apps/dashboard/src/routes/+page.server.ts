@@ -2,6 +2,7 @@ import { ORCHESTRATOR_URL } from '$app/env/private';
 import { orchestrator, tenancy, type RunPage } from '#lib/server/orchestrator.ts';
 import { repoRole } from '#lib/server/permissions.ts';
 import { workspaceContext } from '#lib/server/workspace.ts';
+import { HIDE_COOKIE, onboarding, type Onboarding } from '#lib/server/onboarding.ts';
 import type { PageServerLoad } from './$types';
 
 const PAGE_SIZE = 25;
@@ -27,15 +28,29 @@ export const load: PageServerLoad = async (event) => {
     page: Math.max(1, Number(sp.get('p') ?? '1') || 1),
   };
   const empty = { items: [] as RunPage['items'], nextCursor: null as string | null };
+  const start = null as Onboarding | null;
   if (!user.id)
-    return { page: empty, filters, repos: [], unreachable: ORCHESTRATOR_URL, pageSize: PAGE_SIZE };
+    return { page: empty, filters, repos: [], unreachable: ORCHESTRATOR_URL, pageSize: PAGE_SIZE, start };
 
   const [ctx, allRepos] = await Promise.all([
     workspaceContext(event),
     orchestrator.listRepos().catch(() => null),
   ]);
   if (!allRepos)
-    return { page: empty, filters, repos: [], unreachable: ORCHESTRATOR_URL, pageSize: PAGE_SIZE };
+    return { page: empty, filters, repos: [], unreachable: ORCHESTRATOR_URL, pageSize: PAGE_SIZE, start };
+  // Phase 9.7: getting-started checklist for the current workspace, until done or dismissed.
+  const cur = ctx.current;
+  const hidden = event.cookies.get(HIDE_COOKIE)?.split(',') ?? [];
+  const startP =
+    cur && !hidden.includes(cur.id)
+      ? onboarding({
+          uid: user.id,
+          workspaceId: cur.id,
+          provider: user.provider,
+          repoCount: allRepos.filter((r) => r.workspaceId === cur.id).length,
+          anyAppInstalled: allRepos.some((r) => r.workspaceId === cur.id && r.installed),
+        }).then((o) => (o && o.done < o.steps.length ? o : null))
+      : Promise.resolve(null);
   const mine = new Set(ctx.workspaces.map((w) => w.id));
   // No explicit scope: the current workspace when it has repositories, otherwise everything visible.
   if (!scopeParam && !allRepos.some((r) => r.workspaceId === ctx.current?.id)) filters.scope = 'all';
@@ -62,9 +77,9 @@ export const load: PageServerLoad = async (event) => {
   if (filters.q) q.set('q', filters.q);
   if (filters.cursor) q.set('cursor', filters.cursor);
   try {
-    const page = await tenancy.runsPage(user.id, q);
-    return { page, filters, repos, unreachable: null, pageSize: PAGE_SIZE };
+    const [page, start] = await Promise.all([tenancy.runsPage(user.id, q), startP]);
+    return { page, filters, repos, unreachable: null, pageSize: PAGE_SIZE, start };
   } catch {
-    return { page: empty, filters, repos, unreachable: ORCHESTRATOR_URL, pageSize: PAGE_SIZE };
+    return { page: empty, filters, repos, unreachable: ORCHESTRATOR_URL, pageSize: PAGE_SIZE, start };
   }
 };

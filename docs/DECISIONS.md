@@ -536,4 +536,27 @@ Non-obvious choices made while implementing `IMPLEMENTATION_PLAN.md`, newest las
   - The last owner of a shared workspace gets 409 until ownership is transferred.
   - The dashboard then clears the Auth.js session cookies and the cached user id. Otherwise the next request
     would silently re-create the account from the still-valid JWT.
-  - Evidence objects in S3 for deleted runs are removed by the retention sweep, not synchronously.
+  - Evidence objects in S3 for deleted runs are not removed synchronously: they expire through the bucket
+    lifecycle rule on `runs/` (`ARTIFACT_RETENTION_DAYS`).
+
+### 9.7 Onboarding
+
+- **The getting-started checklist is derived from state, not stored.** It has 4 steps:
+  1. AI connection, or platform fallback.
+  2. GitHub: GitHub sign-in, the App on a repo, or a GitHub connection.
+  3. A repository.
+  4. A run.
+
+  Each step is computed on the home page from the current workspace, so it can never disagree with
+  reality. It disappears once everything is done.
+- **Dismissal is per workspace and per browser**, through the `air_hide_start` cookie (1 year). There is no
+  table or API for it, and dismissing one workspace does not hide the checklist in a new team workspace.
+- **The E2E covers the new-user path without external calls.** It creates a workspace, follows the
+  checklist, sees every provider card, gets a malformed key refused by the local shape check, reaches the
+  repository panel and the wizard's empty state, dismisses the checklist and deletes the workspace.
+  - Adding a real repository and starting a run needs GitHub and a model. That is covered at the API level
+    (`repos.integration.test.ts`, msw-mocked GitHub) and by the scripted-LLM run E2E, not by calling real
+    services.
+  - The test caught a real bug: the dismiss button was covered by the header row.
+- README gained a "Self-serve mode" walkthrough and a public-instance checklist. SECURITY gained a Phase 9
+  table (rows 20–26), and `.env.example` documents every new variable.

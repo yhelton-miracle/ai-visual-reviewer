@@ -21,6 +21,7 @@
   import { m } from '#lib/paraglide/messages.js';
   import Mascot from '#lib/components/Mascot.svelte';
   import StatusBadge from '#lib/components/StatusBadge.svelte';
+  import GettingStarted from '#lib/components/onboarding/GettingStarted.svelte';
   import { money, relativeTime } from '#lib/ui/format.ts';
   import type { PageProps } from './$types';
 
@@ -178,6 +179,8 @@
       {/if}
     </div>
   </div>
+
+  {#if data.start}<GettingStarted start={data.start} />{/if}
 
   {#if data.unreachable}
     <div class="card mt-6 flex items-center gap-3 border-fail/30 bg-fail-soft p-4 text-sm text-fail">
