@@ -7,7 +7,8 @@ import {
   type Db,
   type DeliveryRow,
 } from '@air/db';
-import type { GithubApp } from '@air/github';
+import type { GitAccessResolver, GithubApp } from '@air/github';
+import { accessFor } from '../../connections/access.ts';
 import { ReviewReport, type ServerMessageBody } from '@air/shared';
 import { IntegrationError } from '../http.ts';
 import type { Integrations } from '../integrations.ts';
@@ -22,6 +23,7 @@ export const MAX_DELIVERY_ATTEMPTS = 5;
 export interface DeliverDeps {
   db: Db;
   gh: GithubApp | null;
+  gitAccess?: GitAccessResolver;
   integrations: Integrations;
   resolveIntegrations?: IntegrationResolver;
   broadcast: (runId: string, body: ServerMessageBody) => void;
@@ -72,7 +74,7 @@ export async function deliverOne(d: DeliverDeps, deliveryId: string): Promise<De
   try {
     const res =
       row.target === 'github'
-        ? await deliverGithub(d.gh, input)
+        ? await deliverGithub(await accessFor(d, loaded.repo).catch(() => null), input)
         : row.target === 'slack'
           ? await deliverSlack(integrations.slack, input, async (externalData) => {
               await updateDelivery(d.db, row.id, { externalData });

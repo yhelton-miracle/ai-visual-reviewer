@@ -89,3 +89,14 @@ export function previewUrlDenied(url: string, denylist: string): boolean {
     .filter(Boolean)
     .some((p) => (p.includes('://') ? globMatch(u.origin, p) : globMatch(u.hostname, p)));
 }
+
+/** `owner/name`, `https://github.com/owner/name(.git)(/pull/12)`, `git@github.com:owner/name.git`. */
+export function parseRepoRef(input: string): { owner: string; name: string; pr: number | null } | null {
+  const s = input.trim();
+  const m =
+    /^(?:https?:\/\/[^/]+\/|git@[^:]+:)?([\w.-]+)\/([\w.-]+?)(?:\.git)?(?:\/pull\/(\d+))?\/?(?:[?#].*)?$/.exec(
+      s,
+    );
+  if (!m?.[1] || !m[2]) return null;
+  return { owner: m[1], name: m[2], pr: m[3] ? Number(m[3]) : null };
+}

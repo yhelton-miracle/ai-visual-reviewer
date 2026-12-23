@@ -11,13 +11,14 @@ import {
   type RunRow,
 } from '@air/db';
 import {
-  createCheckRun,
   findPullRequest,
   readRepoFile,
-  updateCheckRun,
+  reportStatus,
+  type GitAccessResolver,
   type GithubApp,
   type RestOctokit,
 } from '@air/github';
+import { accessFor } from '../connections/access.ts';
 import {
   ConfigError,
   defaultConfig,
@@ -35,13 +36,15 @@ import {
 export interface TriggerDeps {
   db: Db;
   gh: GithubApp | null;
+  /** Phase 9.3: App installation or a GitHub connection, per repo. */
+  gitAccess?: GitAccessResolver;
   queue: Queue | null;
   dashboardUrl: string;
   denylist: string;
   log: { info(o: object, m?: string): void; warn(o: object, m?: string): void };
 }
 
-const ACTIVE: RunStatus[] = [
+export const ACTIVE: RunStatus[] = [
   'pending_preview',
   'planning',
   'awaiting_plan_approval',
@@ -56,7 +59,7 @@ interface RepoRef {
   installationId: number | null;
 }
 
-async function loadConfig(
+export async function loadConfig(
   octo: RestOctokit | null,
   repo: RepoRow,
   sha: string,
@@ -104,7 +107,8 @@ export async function triggerForCommit(
     name: ref.name,
     installationId: ref.installationId,
   });
-  const octo = d.gh && repo.installationId ? await d.gh.installation(repo.installationId) : null;
+  const access = await accessFor(d, repo).catch(() => null);
+  const octo = access?.octo ?? null;
   const { config, warnings } = await loadConfig(octo, repo, p.headSha);
   if (p.branch === config.app.baseBranch) return null;
 
@@ -149,23 +153,34 @@ export async function triggerForCommit(
   const cancelled = await cancelOlderRuns(d.db, repo.id, p.branch, run.id);
   if (cancelled.length) d.log.info({ runId: run.id, cancelled }, 'superseded older runs');
 
-  if (octo) {
-    try {
-      const checkRunId = await createCheckRun(octo, {
-        owner: repo.owner,
-        repo: repo.name,
-        headSha: p.headSha,
-        detailsUrl: `${d.dashboardUrl}/runs/${run.id}`,
-        runId: run.id,
-        status: 'pending_preview',
-        summary: warnings.length ? warnings.map((w) => `⚠️ ${w}`).join('\n') : undefined,
-      });
-      await updateRun(d.db, run.id, { checkRunId });
-    } catch (e) {
-      d.log.warn({ err: e, runId: run.id }, 'could not create check run');
-    }
-  }
+  await openStatus(d, run, repo, warnings);
   return run;
+}
+
+/** Opens the PR check (App) or commit status (token) for a new run. */
+export async function openStatus(
+  d: Pick<TriggerDeps, 'db' | 'gh' | 'gitAccess' | 'dashboardUrl' | 'log'>,
+  run: RunRow,
+  repo: RepoRow,
+  warnings: string[] = [],
+) {
+  const access = await accessFor(d, repo).catch(() => null);
+  if (!access) return;
+  try {
+    const checkRunId = await reportStatus(access, {
+      owner: repo.owner,
+      repo: repo.name,
+      sha: run.headSha,
+      runId: run.id,
+      checkRunId: null,
+      status: run.status,
+      detailsUrl: `${d.dashboardUrl}/runs/${run.id}`,
+      ...(warnings.length ? { summary: warnings.map((w) => `⚠️ ${w}`).join('\n') } : {}),
+    });
+    if (checkRunId) await updateRun(d.db, run.id, { checkRunId });
+  } catch (e) {
+    d.log.warn({ err: e, runId: run.id }, 'could not create check run');
+  }
 }
 
 /** Preview ready → remember its URL and start planning. */
@@ -242,23 +257,28 @@ export async function rerunFromCheck(d: TriggerDeps, ref: RepoRef, headSha: stri
 
 /** Mirrors a run status on its check run (no-op without GitHub). */
 export async function syncCheck(
-  d: Pick<TriggerDeps, 'db' | 'gh' | 'log'>,
+  d: Pick<TriggerDeps, 'db' | 'gh' | 'gitAccess' | 'log'> & { dashboardUrl?: string },
   runId: string,
   status: RunStatus,
   summary?: string,
 ) {
-  if (!d.gh) return;
+  if (!d.gh && !d.gitAccess) return;
   const { getRun, getRepo } = await import('@air/db');
   const run = await getRun(d.db, runId);
   const repo = run && (await getRepo(d.db, run.repoId));
-  if (!run?.checkRunId || !repo?.installationId) return;
+  if (!run || !repo) return;
   try {
-    const octo = await d.gh.installation(repo.installationId);
-    await updateCheckRun(octo, {
+    const access = await accessFor(d, repo);
+    // App runs without a check run (e.g. created before install) are left alone.
+    if (!access || (access.via === 'app' && !run.checkRunId)) return;
+    await reportStatus(access, {
       owner: repo.owner,
       repo: repo.name,
+      sha: run.headSha,
+      runId: run.id,
       checkRunId: run.checkRunId,
       status,
+      detailsUrl: d.dashboardUrl ? `${d.dashboardUrl}/runs/${run.id}` : '',
       ...(summary ? { summary } : {}),
     });
   } catch (e) {

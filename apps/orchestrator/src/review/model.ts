@@ -20,6 +20,7 @@ import {
 } from '@air/shared';
 import type { Integrations } from './integrations.ts';
 import type { IntegrationResolver } from '../connections/resolver.ts';
+import type { GitAccessResolver } from '@air/github';
 
 export interface ReviewContext {
   db: Db;
@@ -29,6 +30,8 @@ export interface ReviewContext {
   /** Phase 9.2: per-repo clients from workspace connections. */
   resolveIntegrations?: IntegrationResolver;
   githubAvailable: boolean;
+  /** Phase 9.3: App installation or a GitHub connection. */
+  gitAccess?: GitAccessResolver;
 }
 
 const TESTED = new Set(['testing', 'reviewing', 'done']);
@@ -149,9 +152,12 @@ export async function resolveDestinations(ctx: ReviewContext, runId: string): Pr
 
   // GitHub
   const ghWarnings: string[] = [];
-  if (!ctx.githubAvailable || !repo.installationId)
-    ghWarnings.push('The GitHub App is not installed for this repository.');
-  const ghAvailable = cfg.report.github.enabled && ctx.githubAvailable && !!repo.installationId;
+  const ghConnected =
+    (ctx.githubAvailable && !!repo.installationId) ||
+    (!!ctx.gitAccess && !!(await ctx.gitAccess(repo).catch(() => null)));
+  if (!ghConnected)
+    ghWarnings.push('GitHub is not connected (install the GitHub App or add a GitHub connection).');
+  const ghAvailable = cfg.report.github.enabled && ghConnected;
   const ghLabel = run.prNumber
     ? `PR #${run.prNumber}${cfg.report.github.mode === 'review' ? ' (as a review)' : ''}`
     : `No PR — will comment on commit ${run.headSha.slice(0, 7)}`;

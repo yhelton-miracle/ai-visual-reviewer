@@ -13,7 +13,13 @@ import {
   type RepoRow,
   type RunRow,
 } from '@air/db';
-import { publishRunSummary, updateCheckRun, type GithubApp } from '@air/github';
+import {
+  openGitAccess,
+  publishRunSummary,
+  reportStatus,
+  type GitAccessResolver,
+  type GithubApp,
+} from '@air/github';
 import { JOB_NAMES, type AiReviewConfig, type Plan, type RunStatus } from '@air/shared';
 import { signJwt, WORKER_TOKEN_TTL_SEC } from '@air/shared/jwt';
 import { planChange } from './agent/planner.ts';
@@ -29,6 +35,8 @@ import { UploadQueue, type Storage } from '@air/db';
 export interface JobDeps {
   db: Db;
   gh: GithubApp | null;
+  /** Phase 9.3: App installation or a GitHub connection, per repo (defaults to the App only). */
+  gitAccess?: GitAccessResolver;
   storage: Storage | null;
   llm: LlmClient;
   plannerModel: string;
@@ -58,19 +66,30 @@ export function webBase(apiBase: string): string {
   return `${u.protocol}//${u.host}`;
 }
 
-async function repoAccess(d: JobDeps, repo: RepoRow): Promise<{ cloneUrl: string; token: string | null }> {
-  const token = d.gh && repo.installationId ? await d.gh.installationToken(repo.installationId) : null;
+export function gitAccessFor(d: Pick<JobDeps, 'gh' | 'gitAccess'>, repo: RepoRow) {
+  return d.gitAccess ? d.gitAccess(repo) : openGitAccess(d.gh, repo, async () => null);
+}
+
+export async function repoAccess(
+  d: JobDeps,
+  repo: RepoRow,
+): Promise<{ cloneUrl: string; token: string | null }> {
+  const access = await gitAccessFor(d, repo).catch(() => null);
+  const token = access ? await access.token() : null;
   const cloneUrl = d.cloneUrlFor?.(repo) ?? `${webBase(d.githubApiBase)}/${repo.owner}/${repo.name}.git`;
   return { cloneUrl, token };
 }
 
 async function syncCheck(d: JobDeps, run: RunRow, repo: RepoRow, status: RunStatus, summary?: string) {
-  if (!d.gh || !run.checkRunId || !repo.installationId) return;
+  if (!d.gh && !d.gitAccess) return;
   try {
-    const octo = await d.gh.installation(repo.installationId);
-    await updateCheckRun(octo, {
+    const access = await gitAccessFor(d, repo);
+    if (!access || (access.via === 'app' && !run.checkRunId)) return;
+    await reportStatus(access, {
       owner: repo.owner,
       repo: repo.name,
+      sha: run.headSha,
+      runId: run.id,
       checkRunId: run.checkRunId,
       status,
       detailsUrl: `${d.dashboardUrl}/runs/${run.id}${status === 'awaiting_plan_approval' ? '/plan' : ''}`,
@@ -246,7 +265,11 @@ export async function runExecuteJob(d: JobDeps, runId: string, signal?: AbortSig
     const final: RunStatus = result.end;
     await setRunStatus(d.db, runId, final, result.error ? { error: result.error.message } : {});
     if (final === 'awaiting_review')
-      await publishRunSummary(d.db, d.gh, runId, { dashboardUrl: d.dashboardUrl, log: d.log });
+      await publishRunSummary(d.db, d.gh, runId, {
+        dashboardUrl: d.dashboardUrl,
+        log: d.log,
+        ...(d.gitAccess ? { gitAccess: d.gitAccess } : {}),
+      });
     else await syncCheck(d, run, repo, final);
     return final;
   } catch (e) {

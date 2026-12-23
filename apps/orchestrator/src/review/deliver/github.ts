@@ -1,4 +1,4 @@
-import { COMMENT_MARKER, updateCheckRun, upsertMarkerComment, type GithubApp } from '@air/github';
+import { COMMENT_MARKER, reportStatus, upsertMarkerComment, type GitAccess } from '@air/github';
 import { toGithubMarkdown } from '@air/shared';
 import { IntegrationError } from '../http.ts';
 import type { DeliverInput, DeliverResult } from './types.ts';
@@ -14,10 +14,13 @@ function wrap(e: unknown): never {
 }
 
 /** PR comment (upserted), PR review (new review; the previous one is dismissed) or a commit comment (§5.24). */
-export async function deliverGithub(gh: GithubApp | null, d: DeliverInput): Promise<DeliverResult> {
-  if (!gh || !d.repo.installationId)
-    throw new IntegrationError('The GitHub App is not installed for this repository.', false);
-  const octo = await gh.installation(d.repo.installationId).catch(wrap);
+export async function deliverGithub(access: GitAccess | null, d: DeliverInput): Promise<DeliverResult> {
+  if (!access)
+    throw new IntegrationError(
+      'GitHub is not connected for this repository (install the GitHub App or add a GitHub connection).',
+      false,
+    );
+  const octo = access.octo;
   const owner = d.repo.owner;
   const repo = d.repo.name;
   const body = toGithubMarkdown(d.report);
@@ -69,11 +72,13 @@ export async function deliverGithub(gh: GithubApp | null, d: DeliverInput): Prom
         externalData: { commentId: String(res.data.id) },
       };
     }
-    if (d.run.checkRunId) {
+    if (d.run.checkRunId || access.via === 'token') {
       const conclusion = finalConclusion(d.report);
-      await updateCheckRun(octo, {
+      await reportStatus(access, {
         owner,
         repo,
+        sha: d.run.headSha,
+        runId: d.run.id,
         checkRunId: d.run.checkRunId,
         status: 'completed',
         detailsUrl: d.report.reviewUrl,

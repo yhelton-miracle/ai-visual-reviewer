@@ -6,6 +6,7 @@ import { buildApp } from './app.ts';
 import { deliverOne } from './review/deliver/index.ts';
 import { integrationsFromEnv } from './review/integrations.ts';
 import { makeIntegrationResolver } from './connections/resolver.ts';
+import { makeGitAccess } from './connections/git.ts';
 import { startReaper } from './reaper.ts';
 
 const env = loadEnv(OrchestratorEnv);
@@ -15,6 +16,12 @@ const queue = await startQueue(env.DATABASE_URL);
 const gh = GithubApp.fromEnv(env);
 const integrations = integrationsFromEnv(env);
 const storage = storageFromEnv(env);
+const gitAccess = makeGitAccess({
+  db: handle.db,
+  gh,
+  secretsKey: env.SECRETS_ENCRYPTION_KEY,
+  apiBase: env.GITHUB_API_BASE,
+});
 const resolveIntegrations = makeIntegrationResolver({
   db: handle.db,
   secretsKey: env.SECRETS_ENCRYPTION_KEY,
@@ -53,6 +60,8 @@ await queue.work(JOB_NAMES.deliverSubmission, async (data) => {
 const stopReaper = startReaper({
   db: handle.db,
   gh,
+  gitAccess,
+  dashboardUrl: env.DASHBOARD_URL,
   broadcast: (runId, body) => hub.toViewers(runId, body),
   log: app.log,
 });

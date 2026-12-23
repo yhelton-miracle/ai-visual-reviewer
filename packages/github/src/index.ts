@@ -67,6 +67,16 @@ export class GithubApp {
     return this.app.getInstallationOctokit(installationId) as Promise<RestOctokit>;
   }
 
+  /** The App installation covering a repo, or null when the App is not installed there. */
+  async repoInstallationId(owner: string, repo: string): Promise<number | null> {
+    try {
+      const res = await this.app.octokit.request('GET /repos/{owner}/{repo}/installation', { owner, repo });
+      return res.data.id;
+    } catch {
+      return null;
+    }
+  }
+
   /** Short-lived installation token (for `git clone https://x-access-token:<token>@github.com/...`). */
   async installationToken(installationId: number): Promise<string> {
     const res = await this.app.octokit.request('POST /app/installations/{installation_id}/access_tokens', {
@@ -291,3 +301,4 @@ export function renderRunSummary(p: {
 export { publishRunSummary } from './publish.ts';
 export { hasPlaywrightConfig, openSpecsPullRequest, PLAYWRIGHT_CONFIG_SUGGESTION } from './specs.ts';
 export type { SpecFile, SpecsPrInput } from './specs.ts';
+export * from './provider.ts';

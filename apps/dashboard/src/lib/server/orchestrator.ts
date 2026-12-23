@@ -181,6 +181,58 @@ export const ConnectionsPayload = z.object({
 export type ConnectionsPayload = z.infer<typeof ConnectionsPayload>;
 const ConnResult = z.object({ connection: ConnectionView, check: ConnCheck.optional() });
 
+export const WorkspaceRepo = z.object({
+  id: z.string(),
+  provider: z.string(),
+  owner: z.string(),
+  name: z.string(),
+  fullName: z.string(),
+  defaultBranch: z.string().nullable(),
+  private: z.boolean(),
+  trusted: z.boolean(),
+  installed: z.boolean(),
+  access: z.enum(['app', 'token']).nullable(),
+  createdAt: z.string(),
+  lastRun: RunSummary.nullable(),
+});
+export type WorkspaceRepo = z.infer<typeof WorkspaceRepo>;
+export const Candidate = z.object({
+  fullName: z.string(),
+  private: z.boolean(),
+  description: z.string().nullable(),
+  pushedAt: z.string().nullable(),
+});
+export type Candidate = z.infer<typeof Candidate>;
+export const PullItem = z.object({
+  number: z.number(),
+  title: z.string(),
+  author: z.string().nullable(),
+  authorAvatar: z.string().nullable(),
+  headRef: z.string(),
+  headSha: z.string(),
+  baseRef: z.string(),
+  draft: z.boolean(),
+  updatedAt: z.string(),
+  htmlUrl: z.string(),
+  lastRun: RunSummary.nullable(),
+});
+export type PullItem = z.infer<typeof PullItem>;
+export const Preflight = z.object({
+  repo: z.string(),
+  branch: z.string(),
+  headSha: z.string(),
+  prNumber: z.number().nullable(),
+  title: z.string(),
+  body: z.string(),
+  baseSha: z.string().nullable(),
+  previewUrl: z.string().nullable(),
+  previewSource: z.string().nullable(),
+  warnings: z.array(z.string()),
+  ai: z.object({ ready: z.boolean(), provider: z.string().nullable(), source: z.string().nullable() }),
+  access: z.enum(['app', 'token']),
+});
+export type Preflight = z.infer<typeof Preflight>;
+
 /** Acting-user header for tenancy-aware internal routes. */
 const as = (uid: string, init: RequestInit = {}): RequestInit => ({
   ...init,
@@ -269,6 +321,40 @@ export const tenancy = {
     ),
   oauthExchange: (uid: string, provider: string, body: object) =>
     call(`/oauth/${encodeURIComponent(provider)}/exchange`, ConnResult, as(uid, json('POST', body))),
+  repos: (uid: string, id: string) =>
+    call(`${ws(id)}/repos`, z.object({ repos: z.array(WorkspaceRepo), githubApp: z.boolean() }), as(uid)),
+  candidates: (uid: string, id: string, q: string) =>
+    call(
+      `${ws(id)}/git/candidates?q=${encodeURIComponent(q)}`,
+      z.object({ source: z.string().nullable(), repos: z.array(Candidate) }),
+      as(uid),
+    ),
+  addRepo: (uid: string, id: string, body: object) =>
+    call(
+      `${ws(id)}/repos`,
+      z.object({ repo: WorkspaceRepo, created: z.boolean() }),
+      as(uid, json('POST', body)),
+    ),
+  removeRepo: (uid: string, id: string, repoId: string) =>
+    call(
+      `${ws(id)}/repos/${encodeURIComponent(repoId)}`,
+      z.object({ ok: z.boolean() }),
+      as(uid, { method: 'DELETE' }),
+    ),
+  pulls: (uid: string, id: string, repoId: string) =>
+    call(
+      `${ws(id)}/repos/${encodeURIComponent(repoId)}/pulls`,
+      z.object({
+        repo: WorkspaceRepo,
+        connected: z.boolean(),
+        pulls: z.array(PullItem),
+        branches: z.array(z.string()),
+      }),
+      as(uid),
+    ),
+  preflight: (uid: string, body: object) => call('/runs/preflight', Preflight, as(uid, json('POST', body))),
+  startRun: (uid: string, body: object) =>
+    call('/runs', z.object({ runId: z.string() }), as(uid, json('POST', body))),
   runAccess: (uid: string, runId: string) =>
     call(`/access/runs/${encodeURIComponent(runId)}`, RunAccess, as(uid)),
   runsPage: (uid: string, query: URLSearchParams) => call(`/runs/page?${query.toString()}`, RunPage, as(uid)),

@@ -16,6 +16,7 @@
     ChevronsLeft,
     UserRound,
     X,
+    Rocket,
   } from '@lucide/svelte';
   import { m } from '#lib/paraglide/messages.js';
   import Mascot from '#lib/components/Mascot.svelte';
@@ -88,17 +89,22 @@
         <p class="text-sm text-muted">{m.runs_subtitle()}</p>
       </div>
     </div>
-    <label class="relative w-full sm:w-72">
-      <Search class="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-faint" />
-      <input
-        class="input pl-9"
-        type="search"
-        placeholder={m.runs_search_full()}
-        aria-label={m.runs_search_full()}
-        bind:value={q}
-        oninput={onSearch}
-      />
-    </label>
+    <div class="flex w-full items-center gap-2 sm:w-auto">
+      <label class="relative w-full sm:w-72">
+        <Search class="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-faint" />
+        <input
+          class="input pl-9"
+          type="search"
+          placeholder={m.runs_search_full()}
+          aria-label={m.runs_search_full()}
+          bind:value={q}
+          oninput={onSearch}
+        />
+      </label>
+      <a class="btn-primary shrink-0" href="/runs/new" data-testid="new-run">
+        <Rocket class="h-4 w-4" />{m.new_run()}
+      </a>
+    </div>
   </div>
 
   <div class="mt-6 flex flex-wrap items-center gap-2">

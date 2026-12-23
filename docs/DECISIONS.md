@@ -410,3 +410,47 @@ Non-obvious choices made while implementing `IMPLEMENTATION_PLAN.md`, newest las
   without values.
 - `requestJson` now unwraps `{ error: { message } }` bodies (Anthropic/OpenAI/Gemini) instead of printing
   `[object Object]`.
+
+### 9.3/9.4 Git provider abstraction, adding repositories, self-serve runs
+
+- **`GitAccess`:** `packages/github/src/provider.ts` gives every caller one handle, `{octo, token(), via}`.
+  - A repo with a GitHub App installation uses the App (`via: 'app'`).
+  - Otherwise the workspace's GitHub connection (a fine-grained PAT) is used (`via: 'token'`).
+  - `token` is lazy, so an installation token is minted only when the worker actually clones.
+  - Bitbucket will be a second `GitAccess` implementation. Callers already avoid `GithubApp` directly.
+- **Status reporting depends on the access type:**
+  - Check runs need a GitHub App; a PAT gets a 403 when it tries to create one.
+  - `reportStatus` creates or updates a check run with App access, and sets a commit status (context
+    `ai-visual-reviewer`) with a token.
+  - The PR shows a status either way. `neutral` maps to `pending` until the run completes, then to
+    `success`.
+  - `details_url` is only sent when absolute. An empty value keeps the current one, because GitHub rejects
+    relative URLs.
+- **Adding a repository requires push access, verified with a credential the user controls:**
+  - The dashboard checks with the signed-in user's GitHub OAuth token when there is one. That token is never
+    sent to the orchestrator or the client.
+  - Otherwise the orchestrator checks with the workspace PAT.
+  - "Admin of some workspace" is not enough. Anyone can create a workspace, so letting admins add any repo
+    would let strangers attach and test other people's projects.
+  - The first workspace to claim a repo owns it, and other workspaces get 409.
+  - Legacy repos (no workspace, created by webhooks before phase 9) can be claimed after the same push check.
+- **Preview URL detection, in order:**
+  1. The newest successful GitHub Deployment for the head SHA (filtered by the repo's
+     `preview.environment` pattern when set).
+  2. A successful commit status whose context looks like a preview host (Vercel, Netlify, Cloudflare Pages,
+     Render, …).
+  3. The URL the user types in the wizard's check step. Detection only fills the field in; the user can
+     always override it.
+- **Manual runs are refused with machine-readable codes** so the wizard can say exactly what to fix:
+  - `no_ai` (409): there is no AI connection and no platform fallback.
+  - `no_preview` (422).
+  - `unsafe_url` (422): reserved for the SSRF guard in 9.6, via the `checkPreviewUrl` hook.
+  - `denied` (403): the user is not a member.
+  - A manual run cancels older active runs for the same PR or branch, exactly like a webhook-triggered run.
+  - It records `trigger: 'manual'` and `created_by`, opens the PR status, and audits `run.start`.
+- **The wizard has 3 steps:**
+  1. Repository.
+  2. PR or branch. Open PRs show their last run, so you don't re-test the same head by accident.
+  3. Check and start: a preflight shows the AI and preview status, then the run starts and lands on the plan
+     approval page. Nothing executes before the plan is approved, as in phase 6.
+  - `/runs/new?repo=&pr=` deep-links from the repo page's "Test this PR".

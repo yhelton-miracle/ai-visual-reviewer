@@ -17,7 +17,7 @@ import {
   type Db,
   type Storage,
 } from '@air/db';
-import { publishRunSummary, type GithubApp } from '@air/github';
+import { publishRunSummary, type GitAccessResolver, type GithubApp } from '@air/github';
 import { latestAttempts, VerdictBody, type Plan, type ReportLog, type RunReport } from '@air/shared';
 import { toRunSummary } from './summary.ts';
 
@@ -25,6 +25,7 @@ export interface ReportDeps {
   db: Db;
   storage: Storage | null;
   gh: GithubApp | null;
+  gitAccess?: GitAccessResolver;
   dashboardUrl: string;
   log: { warn(o: object, m?: string): void };
 }
@@ -166,7 +167,11 @@ export function reportRoutes(internal: FastifyInstance, d: ReportDeps) {
       { scenarioId: scenario.id, verdict: b.data.verdict, note: b.data.note ?? null },
       b.data.login,
     );
-    void publishRunSummary(d.db, d.gh, p.data.runId, { dashboardUrl: d.dashboardUrl, log: d.log });
+    void publishRunSummary(d.db, d.gh, p.data.runId, {
+      dashboardUrl: d.dashboardUrl,
+      log: d.log,
+      ...(d.gitAccess ? { gitAccess: d.gitAccess } : {}),
+    });
     return toScenarioView(row);
   });
 
@@ -180,7 +185,11 @@ export function reportRoutes(internal: FastifyInstance, d: ReportDeps) {
     );
     for (const s of targets) await updateScenario(d.db, s.id, { humanVerdict: 'pass' });
     await appendEvent(d.db, p.data.runId, 'scenario.verdict.bulk', { count: targets.length }, b.data.login);
-    void publishRunSummary(d.db, d.gh, p.data.runId, { dashboardUrl: d.dashboardUrl, log: d.log });
+    void publishRunSummary(d.db, d.gh, p.data.runId, {
+      dashboardUrl: d.dashboardUrl,
+      log: d.log,
+      ...(d.gitAccess ? { gitAccess: d.gitAccess } : {}),
+    });
     return { updated: targets.length };
   });
 }

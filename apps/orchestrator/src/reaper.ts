@@ -1,5 +1,5 @@
 import { appendEvent, listStaleRuns, setRunStatus, type Db } from '@air/db';
-import type { GithubApp } from '@air/github';
+import type { GitAccessResolver, GithubApp } from '@air/github';
 import type { ServerMessageBody } from '@air/shared';
 import { syncCheck } from './github/triggers.ts';
 
@@ -8,6 +8,8 @@ export const STALE_RUN_MS = 2 * 60_000;
 export interface ReaperDeps {
   db: Db;
   gh: GithubApp | null;
+  gitAccess?: GitAccessResolver;
+  dashboardUrl?: string;
   broadcast: (runId: string, body: ServerMessageBody) => void;
   log: { info(o: object, m?: string): void; warn(o: object, m?: string): void };
 }

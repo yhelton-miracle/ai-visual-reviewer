@@ -18,7 +18,7 @@ import {
   PLAYWRIGHT_CONFIG_SUGGESTION,
 } from '@air/github';
 import { eligibleForSpecs, type AiReviewConfig, type SpecsState } from '@air/shared';
-import { resolveInside, webBase, type JobDeps } from '../jobs.ts';
+import { gitAccessFor, repoAccess, resolveInside, type JobDeps } from '../jobs.ts';
 import { checkout, type Checkout } from '../repo/checkout.ts';
 import { generateSpec, type GeneratedSpec, type SpecAction } from './codegen.ts';
 import { verifySpecs, type SpecVerdict } from './verify.ts';
@@ -143,9 +143,9 @@ export async function runSpecsJob(d: JobDeps, runId: string, hooks: SpecsJobHook
       setupScriptPath = r.path;
       disposeSetup = r.dispose;
     } else if (config.auth.setupScript && repo.trusted) {
-      const token = d.gh && repo.installationId ? await d.gh.installationToken(repo.installationId) : null;
+      const { cloneUrl, token } = await repoAccess(d, repo);
       co = await checkout({
-        cloneUrl: d.cloneUrlFor?.(repo) ?? `${webBase(d.githubApiBase)}/${repo.owner}/${repo.name}.git`,
+        cloneUrl,
         token,
         headSha: run.headSha,
         baseBranch: config.app.baseBranch,
@@ -183,16 +183,17 @@ export async function runSpecsJob(d: JobDeps, runId: string, hooks: SpecsJobHook
       });
       return state;
     }
-    if (!d.gh || !repo.installationId) {
+    const access = await gitAccessFor(d, repo).catch(() => null);
+    if (!access) {
       await save({
         status: 'done',
-        prSkipped: 'GitHub App not configured',
+        prSkipped: 'GitHub is not connected (GitHub App or a GitHub connection)',
         finishedAt: new Date().toISOString(),
       });
       return state;
     }
     await save({ status: 'delivering' });
-    const octo = await d.gh.installation(repo.installationId);
+    const octo = access.octo;
     const suggestConfig = !(await hasPlaywrightConfig(octo, repo.owner, repo.name, run.headSha));
     const branch = specsBranch(run.headSha);
     const verifiedIds = new Set(verified.map((r) => r.scenarioId));

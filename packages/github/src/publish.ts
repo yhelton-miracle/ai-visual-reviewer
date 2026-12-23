@@ -1,6 +1,7 @@
 import { getRepo, getRun, latestSubmission, listFeatures, listScenarios, type Db } from '@air/db';
 import { checkConclusion, latestAttempts, type AiReviewConfig } from '@air/shared';
-import { renderRunSummary, updateCheckRun, upsertMarkerComment, type GithubApp } from './index.ts';
+import { renderRunSummary, upsertMarkerComment, type GithubApp } from './index.ts';
+import { openGitAccess, reportStatus, type GitAccessResolver } from './provider.ts';
 
 /**
  * Mirrors a run's verdicts on GitHub (§5.20): check-run summary + conclusion and, when a PR exists, the single
@@ -11,13 +12,23 @@ export async function publishRunSummary(
   db: Db,
   gh: GithubApp | null,
   runId: string,
-  opts: { dashboardUrl: string; comment?: boolean; log?: { warn(o: object, m?: string): void } },
+  opts: {
+    dashboardUrl: string;
+    comment?: boolean;
+    log?: { warn(o: object, m?: string): void };
+    /** Phase 9.3: App or GitHub connection per repo (defaults to the App only). */
+    gitAccess?: GitAccessResolver;
+  },
 ): Promise<void> {
-  if (!gh) return;
+  if (!gh && !opts.gitAccess) return;
   try {
     const run = await getRun(db, runId);
     const repo = run && (await getRepo(db, run.repoId));
-    if (!run || !repo?.installationId) return;
+    if (!run || !repo) return;
+    const access = opts.gitAccess
+      ? await opts.gitAccess(repo)
+      : await openGitAccess(gh, repo, async () => null);
+    if (!access) return;
     // Once a review is submitted, the submission owns the check conclusion and the marker comment.
     if (await latestSubmission(db, runId)) return;
     const [features, scenarios] = await Promise.all([listFeatures(db, runId), listScenarios(db, runId)]);
@@ -43,11 +54,13 @@ export async function publishRunSummary(
         human: s.humanVerdict,
       })),
     });
-    const octo = await gh.installation(repo.installationId);
-    if (run.checkRunId && ['awaiting_review', 'completed'].includes(run.status)) {
-      await updateCheckRun(octo, {
+    const octo = access.octo;
+    if ((run.checkRunId || access.via === 'token') && ['awaiting_review', 'completed'].includes(run.status)) {
+      await reportStatus(access, {
         owner: repo.owner,
         repo: repo.name,
+        sha: run.headSha,
+        runId: run.id,
         checkRunId: run.checkRunId,
         status: run.status,
         detailsUrl: reportUrl,

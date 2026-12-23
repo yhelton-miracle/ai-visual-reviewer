@@ -201,7 +201,7 @@ describe('generate_specs job', () => {
       status: 'done',
       total: 4,
       verified: 4,
-      prSkipped: 'GitHub App not configured',
+      prSkipped: 'GitHub is not connected (GitHub App or a GitHub connection)',
     });
     const specs = await listGeneratedSpecs(h.db, runId);
     expect(specs.map((s) => s.planScenarioId)).toEqual([

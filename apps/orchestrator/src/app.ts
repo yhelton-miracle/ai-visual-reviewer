@@ -30,6 +30,8 @@ import { specsRoutes } from './specs/routes.ts';
 import { tenancyRoutes } from './tenancy/routes.ts';
 import { connectionRoutes } from './connections/routes.ts';
 import { makeIntegrationResolver } from './connections/resolver.ts';
+import { makeGitAccess } from './connections/git.ts';
+import { repoRoutes } from './repos/routes.ts';
 
 export interface AppDeps {
   env: Pick<
@@ -130,9 +132,16 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; h
     return reply.code(dbOk ? 200 : 503).send({ ok: dbOk, db: dbOk, queue: !!deps.queue });
   });
 
+  const gitAccess = makeGitAccess({
+    db,
+    gh: deps.gh ?? null,
+    secretsKey: env.SECRETS_ENCRYPTION_KEY,
+    apiBase: env.GITHUB_API_BASE,
+  });
   const triggers: TriggerDeps = {
     db,
     gh: deps.gh ?? null,
+    gitAccess,
     queue: deps.queue ?? null,
     dashboardUrl: env.DASHBOARD_URL,
     denylist: env.PRODUCTION_URL_DENYLIST,
@@ -238,6 +247,7 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; h
         db,
         storage: deps.storage ?? null,
         gh: deps.gh ?? null,
+        gitAccess,
         dashboardUrl: env.DASHBOARD_URL,
         log: app.log,
       });
@@ -263,6 +273,7 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; h
         gh: deps.gh ?? null,
         integrations,
         resolveIntegrations,
+        gitAccess,
         githubAvailable: !!deps.gh,
         dashboardUrl: env.DASHBOARD_URL,
         broadcast: (runId, body) => hub.toViewers(runId, body),
@@ -278,6 +289,15 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; h
       });
       specsRoutes(internal, { db, queue: deps.queue ?? null });
       tenancyRoutes(internal, { db, liveStats: (id) => hub.stats(id) });
+      repoRoutes(internal, {
+        db,
+        gh: deps.gh ?? null,
+        gitAccess,
+        secretsKey: env.SECRETS_ENCRYPTION_KEY,
+        githubApiBase: env.GITHUB_API_BASE,
+        platformFallback,
+        triggers,
+      });
       connectionRoutes(internal, {
         db,
         secretsKey: env.SECRETS_ENCRYPTION_KEY,

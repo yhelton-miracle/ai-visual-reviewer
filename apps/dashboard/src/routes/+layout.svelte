@@ -1,7 +1,16 @@
 <script lang="ts">
   import './layout.css';
   import { page } from '$app/state';
-  import { LayoutList, LogOut, Command as CommandIcon, Moon, Languages } from '@lucide/svelte';
+  import {
+    LayoutList,
+    LogOut,
+    Command as CommandIcon,
+    Moon,
+    Languages,
+    Rocket,
+    PlugZap,
+    FolderGit2,
+  } from '@lucide/svelte';
   import { m } from '#lib/paraglide/messages.js';
   import { setLocale, getLocale } from '#lib/paraglide/runtime.js';
   import Mascot from '#lib/components/Mascot.svelte';
@@ -23,6 +32,25 @@
   $effect(() =>
     commands.register('app', () => [
       { id: 'go-runs', group: m.nav_runs(), label: m.nav_runs(), icon: LayoutList, run: () => goto('/') },
+      { id: 'new-run', group: m.nav_runs(), label: m.new_run(), icon: Rocket, run: () => goto('/runs/new') },
+      ...(data.currentWorkspace
+        ? [
+            {
+              id: 'repos',
+              group: m.ws_settings(),
+              label: m.ws_tab_repos(),
+              icon: FolderGit2,
+              run: () => goto(`/workspaces/${data.currentWorkspace!.id}/repos`),
+            },
+            {
+              id: 'connections',
+              group: m.ws_settings(),
+              label: m.ws_tab_connections(),
+              icon: PlugZap,
+              run: () => goto(`/workspaces/${data.currentWorkspace!.id}/connections`),
+            },
+          ]
+        : []),
       {
         id: 'theme',
         group: m.nav_settings(),

@@ -8,6 +8,7 @@ import { AnthropicLlmClient } from './llm/anthropic.ts';
 import { ScriptedLlmClient } from './llm/scripted.ts';
 import { runExecuteJob, runPlanJob, type JobDeps } from './jobs.ts';
 import { runSpecsJob } from './specgen/job.ts';
+import { makeGitAccess } from './git.ts';
 
 const env = loadEnv(WorkerEnv);
 const log = pino({ level: env.LOG_LEVEL, name: 'worker' });
@@ -18,9 +19,16 @@ const llm = env.LLM_SCRIPT
   : new AnthropicLlmClient(env.ANTHROPIC_API_KEY ? { apiKey: env.ANTHROPIC_API_KEY } : {});
 if (env.LLM_SCRIPT) log.warn({ script: env.LLM_SCRIPT }, 'using a scripted LLM');
 
+const gh = GithubApp.fromEnv(env);
 const deps: JobDeps = {
   db: handle.db,
-  gh: GithubApp.fromEnv(env),
+  gh,
+  gitAccess: makeGitAccess({
+    db: handle.db,
+    gh,
+    secretsKey: env.SECRETS_ENCRYPTION_KEY,
+    apiBase: env.GITHUB_API_BASE,
+  }),
   storage: storageFromEnv(env),
   llm,
   plannerModel: env.PLANNER_MODEL,
