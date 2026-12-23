@@ -8,3 +8,7 @@ pnpm-lock.yaml
 **/paraglide
 docs
 *.md
+test-results
+playwright-report
+**/messages/*.json
+project.inlang

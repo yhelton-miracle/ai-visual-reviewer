@@ -108,7 +108,7 @@ export class MemoryRecorder implements Recorder {
   cost = 0;
   runId: string;
 
-  constructor(runId = randomUUID()) {
+  constructor(runId: string = randomUUID()) {
     this.runId = runId;
   }
 

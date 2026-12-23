@@ -44,6 +44,8 @@ export async function executeRun(
     secrets: p.secrets,
     ...(p.artifactsDir ? { artifactsDir: p.artifactsDir } : {}),
   });
+  const onAbort = () => ctl.gate.abort();
+  p.signal?.addEventListener('abort', onAbort, { once: true });
   try {
     await p.onController?.(ctl, session);
     ctl.setStatus('running');
@@ -69,6 +71,7 @@ export async function executeRun(
     ctl.emit({ type: 'run.finished', status: 'failed' });
     return { end: 'failed', ctl, error: e as Error };
   } finally {
+    p.signal?.removeEventListener('abort', onAbort);
     await session.close({ keepArtifacts: p.keepArtifacts ?? false });
   }
 }

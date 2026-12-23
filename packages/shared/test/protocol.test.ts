@@ -162,6 +162,7 @@ const serverBodies: ServerMessageBody[] = [
     },
   },
   { type: 'worker.request_snapshot' },
+  { type: 'worker.online', online: true },
   { type: 'error', message: 'nope' },
 ];
 

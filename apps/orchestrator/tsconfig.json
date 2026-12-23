@@ -1,0 +1,4 @@
+{
+  "extends": "@air/tsconfig/node.json",
+  "include": ["src", "test", "vitest.config.ts"]
+}

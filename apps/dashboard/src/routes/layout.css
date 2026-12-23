@@ -1,0 +1,223 @@
+@import 'tailwindcss';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* ── Design tokens ─────────────────────────────────────────────────────────
+   Soft, friendly, professional: lavender → sakura brand gradient on a faintly
+   tinted neutral base. Semantic tokens switch with the theme. */
+:root {
+  --bg: oklch(0.985 0.006 300);
+  --bg-dots: oklch(0.9 0.02 300 / 0.55);
+  --surface: oklch(1 0 0);
+  --surface-2: oklch(0.975 0.008 300);
+  --surface-3: oklch(0.95 0.014 300);
+  --border: oklch(0.91 0.014 300);
+  --border-strong: oklch(0.84 0.02 300);
+  --text: oklch(0.24 0.03 290);
+  --muted: oklch(0.52 0.03 290);
+  --faint: oklch(0.68 0.025 290);
+  --brand: oklch(0.62 0.2 295);
+  --brand-2: oklch(0.7 0.19 350);
+  --brand-soft: oklch(0.95 0.04 300);
+  --brand-ink: oklch(0.42 0.18 295);
+  --pass: oklch(0.7 0.15 160);
+  --pass-soft: oklch(0.95 0.05 160);
+  --fail: oklch(0.65 0.2 20);
+  --fail-soft: oklch(0.95 0.04 20);
+  --warn: oklch(0.78 0.15 75);
+  --warn-soft: oklch(0.96 0.05 85);
+  --info: oklch(0.68 0.13 235);
+  --info-soft: oklch(0.95 0.035 235);
+  --shadow-color: 280 40% 30%;
+  --ring: oklch(0.62 0.2 295 / 0.45);
+}
+
+.dark {
+  --bg: oklch(0.17 0.025 290);
+  --bg-dots: oklch(0.32 0.04 295 / 0.45);
+  --surface: oklch(0.21 0.03 290);
+  --surface-2: oklch(0.24 0.032 290);
+  --surface-3: oklch(0.28 0.035 290);
+  --border: oklch(0.3 0.035 290);
+  --border-strong: oklch(0.38 0.04 290);
+  --text: oklch(0.95 0.01 300);
+  --muted: oklch(0.74 0.025 295);
+  --faint: oklch(0.58 0.03 295);
+  --brand: oklch(0.72 0.17 295);
+  --brand-2: oklch(0.76 0.16 350);
+  --brand-soft: oklch(0.3 0.07 295);
+  --brand-ink: oklch(0.84 0.1 295);
+  --pass: oklch(0.76 0.14 160);
+  --pass-soft: oklch(0.3 0.06 160);
+  --fail: oklch(0.72 0.17 20);
+  --fail-soft: oklch(0.3 0.07 20);
+  --warn: oklch(0.82 0.14 80);
+  --warn-soft: oklch(0.32 0.06 80);
+  --info: oklch(0.75 0.11 235);
+  --info-soft: oklch(0.3 0.05 235);
+  --shadow-color: 280 60% 3%;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-text: var(--text);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-brand: var(--brand);
+  --color-brand-2: var(--brand-2);
+  --color-brand-soft: var(--brand-soft);
+  --color-brand-ink: var(--brand-ink);
+  --color-pass: var(--pass);
+  --color-pass-soft: var(--pass-soft);
+  --color-fail: var(--fail);
+  --color-fail-soft: var(--fail-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-info: var(--info);
+  --color-info-soft: var(--info-soft);
+
+  --font-sans:
+    ui-sans-serif, system-ui, -apple-system, 'Segoe UI', 'Hiragino Sans', 'Hiragino Kaku Gothic ProN',
+    'Noto Sans JP', 'Yu Gothic UI', sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
+
+  --radius-xl: 0.875rem;
+  --radius-2xl: 1.25rem;
+  --radius-3xl: 1.75rem;
+
+  --shadow-soft: 0 1px 2px hsl(var(--shadow-color) / 0.06), 0 4px 16px -4px hsl(var(--shadow-color) / 0.1);
+  --shadow-lift: 0 2px 4px hsl(var(--shadow-color) / 0.06), 0 14px 36px -10px hsl(var(--shadow-color) / 0.22);
+  --shadow-glow: 0 0 0 1px var(--ring), 0 10px 40px -8px oklch(0.62 0.2 295 / 0.45);
+
+  --animate-pop: pop 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
+  --animate-float: float 4s ease-in-out infinite;
+  --animate-blink: blink 5s infinite;
+  --animate-pulse-ring: pulse-ring 1.6s ease-out infinite;
+  --animate-slide-up: slide-up 0.3s ease-out;
+}
+
+@keyframes pop {
+  0% {
+    transform: scale(0.92);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+@keyframes float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-3px);
+  }
+}
+@keyframes blink {
+  0%,
+  92%,
+  100% {
+    transform: scaleY(1);
+  }
+  95% {
+    transform: scaleY(0.1);
+  }
+}
+@keyframes pulse-ring {
+  0% {
+    box-shadow: 0 0 0 0 oklch(0.7 0.19 350 / 0.55);
+  }
+  100% {
+    box-shadow: 0 0 0 14px oklch(0.7 0.19 350 / 0);
+  }
+}
+@keyframes slide-up {
+  from {
+    transform: translateY(6px);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@layer base {
+  html {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    font-feature-settings: 'palt' 1;
+  }
+  body {
+    min-height: 100dvh;
+    background-image: radial-gradient(var(--bg-dots) 1px, transparent 1px);
+    background-size: 22px 22px;
+  }
+  :focus-visible {
+    outline: 2px solid var(--brand);
+    outline-offset: 2px;
+    border-radius: 6px;
+  }
+  ::selection {
+    background: oklch(0.7 0.19 350 / 0.25);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation: none !important;
+      transition: none !important;
+    }
+  }
+}
+
+@utility card {
+  @apply rounded-2xl border border-border bg-surface shadow-soft;
+}
+@utility btn {
+  @apply inline-flex h-9 items-center justify-center gap-1.5 rounded-xl px-3.5 text-sm font-medium whitespace-nowrap transition select-none active:scale-[0.97] disabled:pointer-events-none disabled:opacity-45 [&_svg]:shrink-0;
+}
+@utility btn-primary {
+  @apply btn text-white shadow-soft hover:shadow-glow;
+  background-image: linear-gradient(135deg, var(--brand), var(--brand-2));
+}
+@utility btn-ghost {
+  @apply btn text-muted hover:bg-surface-3 hover:text-text;
+}
+@utility btn-soft {
+  @apply btn border border-border bg-surface text-text hover:border-border-strong hover:bg-surface-2;
+}
+@utility btn-danger {
+  @apply btn bg-fail-soft text-fail hover:bg-fail hover:text-white;
+}
+@utility btn-icon {
+  @apply btn h-9 w-9 shrink-0 px-0 text-muted hover:bg-surface-3 hover:text-text;
+}
+@utility input {
+  @apply h-9 w-full rounded-xl border border-border bg-surface px-3 text-sm text-text placeholder:text-faint focus:border-brand focus:ring-4 focus:ring-brand/15 focus:outline-none;
+}
+@utility kbd {
+  @apply inline-flex h-5 min-w-5 items-center justify-center rounded-md border border-border-strong bg-surface-2 px-1 font-mono text-[10px] leading-none font-medium text-muted shadow-[inset_0_-1px_0_var(--border-strong)];
+}
+@utility chip {
+  @apply inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium;
+}
+@utility gradient-text {
+  background-image: linear-gradient(135deg, var(--brand), var(--brand-2));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+@utility scroll-thin {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}

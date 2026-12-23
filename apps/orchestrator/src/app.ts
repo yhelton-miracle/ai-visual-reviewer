@@ -1,0 +1,175 @@
+import { timingSafeEqual } from 'node:crypto';
+import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
+import cors from '@fastify/cors';
+import websocket from '@fastify/websocket';
+import { z } from 'zod';
+import { appendEvent, getRepo, getRun, listRuns, type Db, type RepoRow, type RunRow } from '@air/db';
+import { RunStatus, ViewerRole, type OrchestratorEnv, type RunSummary } from '@air/shared';
+import {
+  JwtError,
+  signJwt,
+  verifyJwt,
+  VIEWER_TOKEN_TTL_SEC,
+  ViewerClaims,
+  WorkerClaims,
+} from '@air/shared/jwt';
+import { Hub } from './hub.ts';
+
+export interface AppDeps {
+  env: Pick<
+    OrchestratorEnv,
+    'JWT_SECRET' | 'WORKER_SHARED_SECRET' | 'INTERNAL_API_SECRET' | 'DASHBOARD_URL' | 'LOG_LEVEL' | 'NODE_ENV'
+  >;
+  db: Db;
+  hub?: Hub;
+  logger?: boolean;
+}
+
+export function toRunSummary(run: RunRow, repo: RepoRow): RunSummary {
+  return {
+    id: run.id,
+    repo: `${repo.owner}/${repo.name}`,
+    branch: run.branch,
+    headSha: run.headSha,
+    prNumber: run.prNumber,
+    previewUrl: run.previewUrl,
+    status: run.status,
+    costUsd: run.costUsd,
+    createdAt: run.createdAt.toISOString(),
+    startedAt: run.startedAt?.toISOString() ?? null,
+    finishedAt: run.finishedAt?.toISOString() ?? null,
+  };
+}
+
+function safeEqual(a: string, b: string) {
+  const x = Buffer.from(a);
+  const y = Buffer.from(b);
+  return x.length === y.length && timingSafeEqual(x, y);
+}
+
+export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; hub: Hub }> {
+  const { env, db } = deps;
+  const app = Fastify({
+    logger:
+      deps.logger === false
+        ? false
+        : { level: env.LOG_LEVEL, redact: ['req.headers.authorization', 'req.query.token'] },
+  });
+  const hub =
+    deps.hub ??
+    new Hub({
+      log: app.log,
+      onCommand: (runId, actor, msg) => {
+        const type = msg.type === 'control' ? `control.${msg.cmd}` : msg.type;
+        appendEvent(db, runId, type, msg, actor).catch((e: unknown) =>
+          app.log.warn({ err: e }, 'could not persist command'),
+        );
+      },
+    });
+
+  await app.register(cors, { origin: [env.DASHBOARD_URL], credentials: true });
+  await app.register(websocket, { options: { maxPayload: 1024 * 1024 } });
+
+  app.get('/health', async () => ({ ok: true, uptime: process.uptime() }));
+
+  // ── WebSockets ───────────────────────────────────────────────────────────
+  const Params = z.object({ runId: z.uuid() });
+  const Query = z.object({ token: z.string().min(1) });
+
+  app.get('/ws/runs/:runId', { websocket: true }, (socket, req) => {
+    const p = Params.safeParse(req.params);
+    const q = Query.safeParse(req.query);
+    if (!p.success || !q.success) return socket.close(4400, 'bad request');
+    let claims: ViewerClaims;
+    try {
+      claims = verifyJwt(q.data.token, env.JWT_SECRET, ViewerClaims);
+    } catch (e) {
+      return socket.close(4401, e instanceof JwtError ? e.message : 'unauthorized');
+    }
+    if (claims.runId !== p.data.runId) return socket.close(4403, 'token is for another run');
+    const h = hub.attachViewer(p.data.runId, { socket, login: claims.sub, role: claims.role });
+    socket.on('message', (data, isBinary) => h.message(toBytesOrText(data, isBinary), isBinary));
+    socket.on('close', h.close);
+  });
+
+  app.get('/ws/worker/:runId', { websocket: true }, (socket, req) => {
+    const p = Params.safeParse(req.params);
+    const q = Query.safeParse(req.query);
+    if (!p.success || !q.success) return socket.close(4400, 'bad request');
+    try {
+      const c = verifyJwt(q.data.token, env.WORKER_SHARED_SECRET, WorkerClaims);
+      if (c.runId !== p.data.runId) return socket.close(4403, 'token is for another run');
+    } catch (e) {
+      return socket.close(4401, e instanceof JwtError ? e.message : 'unauthorized');
+    }
+    const h = hub.attachWorker(p.data.runId, socket);
+    socket.on('message', (data, isBinary) => h.message(toBytesOrText(data, isBinary), isBinary));
+    socket.on('close', h.close);
+  });
+
+  // ── Internal API (dashboard server → orchestrator) ───────────────────────
+  app.register(
+    async (internal) => {
+      internal.addHook('onRequest', async (req: FastifyRequest, reply) => {
+        const auth = req.headers.authorization ?? '';
+        if (!auth.startsWith('Bearer ') || !safeEqual(auth.slice(7), env.INTERNAL_API_SECRET)) {
+          return reply.code(401).send({ error: 'unauthorized' });
+        }
+      });
+
+      const TokenBody = z.object({ runId: z.uuid(), login: z.string().min(1).max(100), role: ViewerRole });
+      internal.post('/viewer-token', async (req, reply) => {
+        const b = TokenBody.safeParse(req.body);
+        if (!b.success) return reply.code(400).send({ error: 'invalid body' });
+        const run = await getRun(db, b.data.runId);
+        if (!run) return reply.code(404).send({ error: 'run not found' });
+        const token = signJwt(
+          { kind: 'viewer', sub: b.data.login, runId: run.id, role: b.data.role },
+          env.JWT_SECRET,
+          VIEWER_TOKEN_TTL_SEC,
+        );
+        return { token, expiresAt: Date.now() + VIEWER_TOKEN_TTL_SEC * 1000 };
+      });
+
+      const ListQuery = z.object({
+        status: z.string().optional(),
+        limit: z.coerce.number().int().min(1).max(500).default(100),
+      });
+      internal.get('/runs', async (req, reply) => {
+        const q = ListQuery.safeParse(req.query);
+        if (!q.success) return reply.code(400).send({ error: 'invalid query' });
+        const statuses = q.data.status ? z.array(RunStatus).safeParse(q.data.status.split(',')) : null;
+        if (statuses && !statuses.success) return reply.code(400).send({ error: 'invalid status' });
+        const rows = await listRuns(db, {
+          limit: q.data.limit,
+          ...(statuses?.data ? { status: statuses.data } : {}),
+        });
+        return rows.map(({ run, repo }) => ({ ...toRunSummary(run, repo), live: hub.stats(run.id) }));
+      });
+
+      internal.get('/runs/:runId', async (req, reply) => {
+        const p = Params.safeParse(req.params);
+        if (!p.success) return reply.code(400).send({ error: 'invalid id' });
+        const run = await getRun(db, p.data.runId);
+        const repo = run && (await getRepo(db, run.repoId));
+        if (!run || !repo) return reply.code(404).send({ error: 'run not found' });
+        return {
+          run: toRunSummary(run, repo),
+          meta: run.meta,
+          error: run.error,
+          live: hub.stats(run.id),
+          snapshot: hub.snapshot(run.id),
+        };
+      });
+    },
+    { prefix: '/internal' },
+  );
+
+  app.addHook('onClose', async () => hub.closeAll());
+  return { app, hub };
+}
+
+function toBytesOrText(data: Buffer | ArrayBuffer | Buffer[], isBinary: boolean): string | Uint8Array {
+  const buf = Array.isArray(data) ? Buffer.concat(data) : Buffer.isBuffer(data) ? data : Buffer.from(data);
+  return isBinary ? new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength) : buf.toString('utf8');
+}

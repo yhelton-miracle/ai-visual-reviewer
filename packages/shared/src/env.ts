@@ -38,6 +38,8 @@ export const OrchestratorEnv = z.object({
   DASHBOARD_URL: z.string().url(),
   /** Shared secret the dashboard server uses to call the orchestrator on behalf of a signed-in user. */
   INTERNAL_API_SECRET: z.string().min(32),
+  /** Signs worker WebSocket tokens (workers and orchestrator share it). */
+  WORKER_SHARED_SECRET: z.string().min(32),
   SLACK_BOT_TOKEN: z.string().optional(),
   SLACK_API_BASE: z.string().url().default('https://slack.com/api'),
   CLICKUP_API_TOKEN: z.string().optional(),

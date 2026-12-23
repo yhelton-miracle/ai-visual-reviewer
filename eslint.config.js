@@ -12,6 +12,8 @@ export default ts.config(
       '**/.svelte-kit/**',
       '**/.turbo/**',
       '**/paraglide/**',
+      '**/test-results/**',
+      '**/playwright-report/**',
       '**/drizzle/**',
       '**/test-results/**',
       '**/playwright-report/**',

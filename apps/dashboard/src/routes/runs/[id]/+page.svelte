@@ -1,0 +1,365 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { Tabs } from 'bits-ui';
+  import {
+    ArrowLeft,
+    Eye,
+    CircleDollarSign,
+    Wifi,
+    WifiOff,
+    Maximize2,
+    Minimize2,
+    Bell,
+    Play,
+    Pause,
+    StepForward,
+    Hand,
+    Check,
+    X,
+    Square,
+    Keyboard,
+    Lock,
+    GitPullRequest,
+  } from '@lucide/svelte';
+  import { m } from '#lib/paraglide/messages.js';
+  import Mascot, { type Mood } from '#lib/components/Mascot.svelte';
+  import StatusBadge from '#lib/components/StatusBadge.svelte';
+  import LiveCanvas from '#lib/components/live/LiveCanvas.svelte';
+  import ControlBar from '#lib/components/live/ControlBar.svelte';
+  import PendingCard from '#lib/components/live/PendingCard.svelte';
+  import ScenarioList from '#lib/components/live/ScenarioList.svelte';
+  import AgentFeed from '#lib/components/live/AgentFeed.svelte';
+  import Timeline from '#lib/components/live/Timeline.svelte';
+  import LogsPanel from '#lib/components/live/LogsPanel.svelte';
+  import InstructBox from '#lib/components/live/InstructBox.svelte';
+  import QuestionDialog from '#lib/components/live/QuestionDialog.svelte';
+  import { createRunStore, type TokenResponse } from '#lib/run/runStore.svelte.ts';
+  import { commands } from '#lib/ui/commands.svelte.ts';
+  import { askNotificationPermission, needAttention } from '#lib/ui/attention.ts';
+  import { money } from '#lib/ui/format.ts';
+  import type { PageProps } from './$types';
+
+  let { data }: PageProps = $props();
+
+  // The store lives for the page; it is recreated if the user navigates to another run.
+  const store = $derived.by(() => {
+    const id = data.run.id;
+    return createRunStore(id, async (): Promise<TokenResponse> => {
+      const res = await fetch(`/api/runs/${id}/token`, { method: 'POST' });
+      if (!res.ok) throw res;
+      return (await res.json()) as TokenResponse;
+    });
+  });
+  $effect(() => {
+    const st = store;
+    st.start();
+    const online = () => st.reconnect();
+    window.addEventListener('online', online);
+    return () => {
+      window.removeEventListener('online', online);
+      st.stop();
+    };
+  });
+
+  const s = $derived(store.state);
+  let focus = $state(false);
+  let tab = $state('scenarios');
+  let instructInput: HTMLInputElement | undefined = $state();
+  let notify = $state(false);
+
+  const mood: Mood = $derived.by(() => {
+    if (!s.workerOnline && !['awaiting_review', 'completed', 'failed', 'aborted'].includes(s.status))
+      return 'offline';
+    if (s.status === 'failed') return 'failed';
+    if (s.status === 'awaiting_review' || s.status === 'completed') return 'done';
+    if (s.mode === 'awaiting_approval') return 'waiting';
+    if (s.mode === 'awaiting_human') return 'question';
+    if (s.mode === 'takeover') return 'takeover';
+    if (s.mode === 'paused' || s.mode === 'aborted') return 'paused';
+    if (s.mode === 'playing' || s.mode === 'stepping') return 'working';
+    return 'idle';
+  });
+  const moodText = $derived(
+    {
+      idle: m.mood_idle,
+      working: m.mood_working,
+      waiting: m.mood_waiting,
+      question: m.mood_question,
+      paused: m.mood_paused,
+      takeover: m.mood_takeover,
+      done: m.mood_done,
+      failed: m.mood_failed,
+      offline: m.mood_offline,
+    }[mood](),
+  );
+
+  // background-tab attention
+  $effect(() => {
+    if (s.mode === 'awaiting_approval' && s.pendingAction)
+      needAttention(m.notify_approval({ label: s.pendingAction.targetLabel ?? s.pendingAction.tool }));
+    else if (s.mode === 'awaiting_human') needAttention(m.notify_question());
+  });
+  onMount(() => {
+    notify = 'Notification' in window && Notification.permission === 'granted';
+  });
+
+  // Keyboard shortcuts (ignored while typing or during takeover — those keys go to the page).
+  function onKey(e: KeyboardEvent) {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const el = e.target as HTMLElement | null;
+    if (el && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName))) return;
+    if (s.mode === 'takeover' && el?.tagName === 'CANVAS') return;
+    const k = e.key.toLowerCase();
+    const pending = s.pendingAction;
+    if (k === ' ') {
+      e.preventDefault();
+      store.control(s.mode === 'playing' ? 'pause' : 'play');
+    } else if (k === 'n') store.control('step');
+    else if (k === 't') store.control(s.mode === 'takeover' ? 'takeover_end' : 'takeover_start');
+    else if (k === 'a' && pending && s.mode === 'awaiting_approval') store.decide(pending.id, true);
+    else if (k === 'r' && pending && s.mode === 'awaiting_approval') store.decide(pending.id, false);
+    else if (k === 'f') focus = !focus;
+    else if (k === 'i') {
+      e.preventDefault();
+      instructInput?.focus();
+    } else return;
+  }
+
+  $effect(() =>
+    commands.register('run', () => {
+      const can = store.canControl;
+      const pending = s.pendingAction;
+      const g = m.nav_runs() + ' · ' + data.run.repo;
+      return [
+        {
+          id: 'play',
+          group: g,
+          label: m.ctl_play(),
+          icon: Play,
+          keys: ['␣'],
+          disabled: !can,
+          run: () => store.control('play'),
+        },
+        {
+          id: 'pause',
+          group: g,
+          label: m.ctl_pause(),
+          icon: Pause,
+          keys: ['␣'],
+          disabled: !can,
+          run: () => store.control('pause'),
+        },
+        {
+          id: 'step',
+          group: g,
+          label: m.ctl_step(),
+          icon: StepForward,
+          keys: ['N'],
+          disabled: !can,
+          run: () => store.control('step'),
+        },
+        {
+          id: 'takeover',
+          group: g,
+          label: s.mode === 'takeover' ? m.ctl_handback() : m.ctl_takeover(),
+          icon: Hand,
+          keys: ['T'],
+          disabled: !can,
+          run: () => store.control(s.mode === 'takeover' ? 'takeover_end' : 'takeover_start'),
+        },
+        {
+          id: 'approve',
+          group: g,
+          label: m.pending_approve(),
+          icon: Check,
+          keys: ['A'],
+          disabled: !can || !pending || s.mode !== 'awaiting_approval',
+          run: () => pending && store.decide(pending.id, true),
+        },
+        {
+          id: 'reject',
+          group: g,
+          label: m.pending_reject(),
+          icon: X,
+          keys: ['R'],
+          disabled: !can || !pending || s.mode !== 'awaiting_approval',
+          run: () => pending && store.decide(pending.id, false),
+        },
+        {
+          id: 'focus',
+          group: g,
+          label: m.live_focus(),
+          icon: Maximize2,
+          keys: ['F'],
+          run: () => (focus = !focus),
+        },
+        {
+          id: 'abort',
+          group: g,
+          label: m.ctl_abort(),
+          icon: Square,
+          disabled: !can,
+          run: () => store.control('abort'),
+        },
+      ];
+    }),
+  );
+</script>
+
+<svelte:window onkeydown={onKey} />
+<svelte:head><title>{data.run.repo} · {m.app_name()}</title></svelte:head>
+
+<div class="mx-auto max-w-[1600px] px-4 py-5 sm:px-6">
+  <!-- header -->
+  <div class="flex flex-wrap items-center gap-3">
+    <a href="/" class="btn-ghost h-8 px-2" aria-label={m.live_back()}><ArrowLeft class="h-4 w-4" /></a>
+    <div class="min-w-0">
+      <div class="flex items-center gap-2">
+        <h1 class="truncate text-lg font-bold tracking-tight">{data.run.repo}</h1>
+        {#if data.run.prNumber}<span class="chip bg-surface-3 text-muted">
+            <GitPullRequest class="h-3 w-3" />#{data.run.prNumber}
+          </span>{/if}
+        <StatusBadge status={s.connection === 'connecting' ? data.run.status : s.status} />
+      </div>
+      <p class="truncate text-xs text-muted">
+        {data.run.branch} · <code class="font-mono">{data.run.headSha.slice(0, 7)}</code>
+        {#if data.run.previewUrl}· <a
+            class="hover:text-brand hover:underline"
+            href={data.run.previewUrl}
+            target="_blank"
+            rel="noreferrer"
+          >
+            {data.run.previewUrl}
+          </a>{/if}
+      </p>
+    </div>
+
+    <!-- companion -->
+    <div class="ml-auto flex items-center gap-2">
+      <div class="relative hidden items-center md:flex">
+        <span
+          class="animate-pop rounded-2xl rounded-br-sm border border-border bg-surface px-3 py-1.5 text-sm shadow-soft"
+          data-testid="mood-text"
+        >
+          {moodText}
+        </span>
+      </div>
+      <Mascot size={42} {mood} label={moodText} />
+    </div>
+  </div>
+
+  <!-- status strip -->
+  <div class="mt-4 flex flex-wrap items-center gap-2 text-xs">
+    <span
+      class={['chip', s.connection === 'open' ? 'bg-pass-soft text-pass' : 'bg-warn-soft']}
+      data-testid="connection"
+      data-state={s.connection}
+    >
+      {#if s.connection === 'open'}<Wifi class="h-3 w-3" />{:else}<WifiOff class="h-3 w-3" />{/if}
+      {s.connection === 'open'
+        ? s.workerOnline
+          ? 'Live'
+          : m.live_worker_offline()
+        : s.connection === 'denied'
+          ? m.live_denied()
+          : s.connection === 'reconnecting'
+            ? m.live_reconnecting()
+            : m.live_connecting()}
+    </span>
+    <span class="chip bg-surface-3 text-muted" data-testid="viewers">
+      <Eye class="h-3 w-3" />{m.live_viewers({ count: s.viewers })}
+    </span>
+    <span class="chip bg-surface-3 text-muted tabular-nums">
+      <CircleDollarSign class="h-3 w-3" />{money(s.costUsd)}
+    </span>
+    {#if s.role !== 'reviewer'}
+      <span class="chip bg-info-soft text-info"><Lock class="h-3 w-3" />{m.live_read_only()}</span>
+    {/if}
+    <span class="ml-auto flex items-center gap-1">
+      {#if !notify}
+        <button
+          type="button"
+          class="btn-ghost h-7 px-2 text-xs"
+          onclick={async () => (notify = await askNotificationPermission())}
+        >
+          <Bell class="h-3.5 w-3.5" />{m.notify_enable()}
+        </button>
+      {/if}
+      <span class="hidden items-center gap-1 text-faint lg:flex">
+        <Keyboard class="h-3.5 w-3.5" /><span class="kbd">␣</span><span class="kbd">N</span><span class="kbd">
+          T
+        </span><span class="kbd">A</span><span class="kbd">R</span><span class="kbd">F</span>
+      </span>
+      <button
+        type="button"
+        class="btn-ghost h-7 px-2 text-xs"
+        onclick={() => (focus = !focus)}
+        title={m.live_focus()}
+      >
+        {#if focus}<Minimize2 class="h-3.5 w-3.5" />{:else}<Maximize2 class="h-3.5 w-3.5" />{/if}
+      </button>
+    </span>
+  </div>
+
+  {#if s.lastError}
+    <div
+      class="animate-slide-up mt-3 flex items-center gap-2 rounded-xl bg-fail-soft px-3 py-2 text-sm text-fail"
+      role="alert"
+    >
+      {s.lastError.message}
+      <button type="button" class="ml-auto" onclick={() => store.dismissError()} aria-label="dismiss">
+        <X class="h-4 w-4" />
+      </button>
+    </div>
+  {/if}
+  {#if data.runError}
+    <div class="mt-3 rounded-xl bg-fail-soft px-3 py-2 text-sm text-fail">{data.runError}</div>
+  {/if}
+
+  <!-- main -->
+  <div class={['mt-4 grid gap-4', focus ? 'grid-cols-1' : 'lg:grid-cols-[minmax(0,1fr)_400px]']}>
+    <div class="flex min-w-0 flex-col gap-3">
+      <LiveCanvas {store} {mood} />
+      <ControlBar {store} />
+      <InstructBox {store} bind:input={instructInput} />
+    </div>
+
+    {#if !focus}
+      <aside class="flex min-w-0 flex-col gap-3 lg:sticky lg:top-[4.5rem] lg:max-h-[calc(100dvh-5.5rem)]">
+        <PendingCard {store} />
+        <Tabs.Root bind:value={tab} class="card flex min-h-[360px] flex-1 flex-col overflow-hidden">
+          <Tabs.List class="flex gap-1 border-b border-border p-1.5">
+            {#each [{ v: 'scenarios', label: m.tab_scenarios() }, { v: 'agent', label: m.tab_agent() }, { v: 'timeline', label: m.tab_timeline() }, { v: 'logs', label: m.tab_logs() }] as { v, label } (v)}
+              <Tabs.Trigger
+                value={v}
+                class="relative flex-1 rounded-lg px-2 py-1.5 text-xs font-medium text-muted transition hover:text-text data-[state=active]:bg-brand-soft data-[state=active]:text-brand-ink"
+              >
+                {label}
+                {#if v === 'logs' && s.logs.length}<span
+                    class="ml-1 rounded-full bg-fail-soft px-1.5 text-[10px] text-fail"
+                  >
+                    {s.logs.length}
+                  </span>{/if}
+                {#if v === 'agent' && s.agent.length}<span
+                    class="ml-1 rounded-full bg-surface-3 px-1.5 text-[10px]"
+                  >
+                    {s.agent.length}
+                  </span>{/if}
+              </Tabs.Trigger>
+            {/each}
+          </Tabs.List>
+          <div class="min-h-0 flex-1">
+            <Tabs.Content value="scenarios" class="scroll-thin h-full overflow-y-auto">
+              <ScenarioList {store} />
+            </Tabs.Content>
+            <Tabs.Content value="agent" class="h-full"><AgentFeed {store} /></Tabs.Content>
+            <Tabs.Content value="timeline" class="h-full"><Timeline {store} /></Tabs.Content>
+            <Tabs.Content value="logs" class="h-full"><LogsPanel {store} /></Tabs.Content>
+          </div>
+        </Tabs.Root>
+      </aside>
+    {/if}
+  </div>
+</div>
+
+<QuestionDialog {store} />

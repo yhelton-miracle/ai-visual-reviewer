@@ -147,6 +147,8 @@ export const ServerMessage = z.discriminatedUnion('type', [
     delivery: DeliveryView,
   }),
   z.object({ ...base, type: z.literal('worker.request_snapshot') }),
+  // hub → viewers: is a worker attached to this run right now?
+  z.object({ ...base, type: z.literal('worker.online'), online: z.boolean() }),
   z.object({ ...base, type: z.literal('error'), message: z.string() }),
 ]);
 export type ServerMessage = z.infer<typeof ServerMessage>;

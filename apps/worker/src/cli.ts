@@ -6,41 +6,19 @@
 //
 // Without --scripted it calls the real Claude API (needs ANTHROPIC_API_KEY). `--auto` approves every
 // action and starts every feature without asking (CI smoke runs).
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { parseArgs } from 'node:util';
-import {
-  defaultConfig,
-  parseConfig,
-  Plan,
-  type ClientMessageBody,
-  type ClientMessage,
-  type ServerMessage,
-  envelope,
-} from '@air/shared';
-import { AnthropicLlmClient } from './llm/anthropic.ts';
-import { LlmScript, ScriptedLlmClient } from './llm/scripted.ts';
-import type { LlmClient } from './llm/types.ts';
+import { type ClientMessageBody, type ClientMessage, type ServerMessage, envelope } from '@air/shared';
+import { COMMON_OPTIONS, loadCommon } from './run/args.ts';
 import type { RunController } from './run/controller.ts';
 import { executeRun } from './run/execute.ts';
 import { MemoryRecorder } from './run/recorder.ts';
 
 const { values: args } = parseArgs({
   options: {
-    url: { type: 'string' },
-    plan: { type: 'string' },
-    config: { type: 'string' },
-    scripted: { type: 'string' },
-    setup: { type: 'string' },
-    secret: { type: 'string', multiple: true, default: [] },
+    ...COMMON_OPTIONS,
     headless: { type: 'boolean', default: false },
     auto: { type: 'boolean', default: false },
-    continuous: { type: 'boolean', default: false },
-    speed: { type: 'string' },
-    model: { type: 'string' },
-    artifacts: { type: 'string' },
-    help: { type: 'boolean', short: 'h', default: false },
   },
 });
 
@@ -79,27 +57,14 @@ if (args.help || !args.url || !args.plan) {
   process.exit(args.help ? 0 : 1);
 }
 
-const config = args.config ? parseConfig(readFileSync(resolve(args.config), 'utf8')) : defaultConfig();
-if (args.continuous) config.review.mode = 'continuous';
-if (args.speed) config.review.stepDelayMs = Number(args.speed);
+const { config, plan, secrets, llm, model, setupScriptPath, artifactsDir } = loadCommon({
+  ...args,
+  url: args.url,
+  plan: args.plan,
+});
 if (args.auto) config.review.startMode = 'playing';
-const plan = Plan.parse(JSON.parse(readFileSync(resolve(args.plan), 'utf8')));
-const secrets = new Map(
-  (args.secret ?? []).map((kv) => {
-    const i = kv.indexOf('=');
-    if (i < 1) throw new Error(`--secret expects NAME=value, got ${kv.split('=')[0]}`);
-    return [kv.slice(0, i), kv.slice(i + 1)] as const;
-  }),
-);
-
-let llm: LlmClient;
-if (args.scripted) {
-  llm = new ScriptedLlmClient(LlmScript.parse(JSON.parse(readFileSync(resolve(args.scripted), 'utf8'))));
-} else {
-  if (!process.env.ANTHROPIC_API_KEY)
-    say(amber('! ANTHROPIC_API_KEY is not set; the SDK will try other credentials (ant auth login).'));
-  llm = new AnthropicLlmClient();
-}
+if (!args.scripted && !process.env.ANTHROPIC_API_KEY)
+  say(amber('! ANTHROPIC_API_KEY is not set; the SDK will try other credentials (ant auth login).'));
 
 // ── state + input ────────────────────────────────────────────────────────────
 const recorder = new MemoryRecorder();
@@ -339,12 +304,12 @@ const result = await executeRun({
   previewUrl: args.url,
   recorder,
   llm,
-  model: args.model ?? process.env.EXECUTOR_MODEL ?? 'claude-sonnet-5-5',
+  model,
   headless: args.headless,
   secrets,
-  ...(args.setup ? { setupScriptPath: resolve(args.setup) } : {}),
+  ...(setupScriptPath ? { setupScriptPath } : {}),
   serverFeatures: !args.scripted,
-  ...(args.artifacts ? { artifactsDir: resolve(args.artifacts), keepArtifacts: true } : {}),
+  ...(artifactsDir ? { artifactsDir, keepArtifacts: true } : {}),
   sinks: [{ send: render }],
   onController: (c) => {
     ctl = c;

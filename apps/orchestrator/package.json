@@ -1,0 +1,27 @@
+{
+  "name": "@air/orchestrator",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch --env-file-if-exists=../../.env src/main.ts",
+    "start": "node --env-file-if-exists=../../.env src/main.ts",
+    "typecheck": "tsc7 -p .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@air/db": "workspace:*",
+    "@air/shared": "workspace:*",
+    "@fastify/cors": "^11.4.3",
+    "@fastify/websocket": "^11.3.8",
+    "fastify": "^5.12.10",
+    "pino": "^10.4.0",
+    "ws": "^8.23.4",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@air/tsconfig": "workspace:*",
+    "@types/ws": "^8.18.2",
+    "vitest": "^5.1.2"
+  }
+}

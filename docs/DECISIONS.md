@@ -53,3 +53,33 @@ Non-obvious choices made while implementing `IMPLEMENTATION_PLAN.md`, newest las
   an error tool_result.
 - **Scripted LLM uses `$ref: "role:name"` placeholders** resolved against the latest snapshot, so scripts survive
   ref renumbering.
+
+## Phase 3 — live hub and dashboard
+
+- **Auth.js through `@auth/core`, not `@auth/sveltekit`.** `@auth/sveltekit` (peer: Kit 1/2) imports `$env/*`,
+  which SvelteKit 3 removed. `apps/dashboard/src/lib/server/auth.ts` makes the same calls (`Auth()` for
+  `/auth/*`, `getToken()` to read the session cookie) against `$app/env/private`. Providers: GitHub OAuth, plus a
+  `dev` credentials provider only when `DEV_LOGIN` is set and `NODE_ENV !== 'production'`. The GitHub token stays
+  in the encrypted session cookie and is never returned by `/auth/session` or a load function.
+- **SvelteKit 3 explicit env** (`src/env.ts` with `defineEnvVars` + zod); `.env` is read from the repo root
+  (`env.dir: '../..'`).
+- **JWTs are HS256 built on `node:crypto`** (`@air/shared/jwt`, a separate entry so browser bundles never pull
+  `node:crypto`). Viewer tokens: `JWT_SECRET`, 10 min, `{ sub, runId, role }`. Worker tokens: `WORKER_SHARED_SECRET`
+  (shared by orchestrator and workers), 12 h, `{ runId }`.
+- **Dashboard → orchestrator** uses `/internal/*` with `Bearer INTERNAL_API_SECRET`; the dashboard decides the
+  role (GitHub repo permission: push/maintain/admin → reviewer, pull → viewer; dev login → reviewer) and asks the
+  orchestrator for a viewer token at `POST /api/runs/:id/token`.
+- **Hub keeps a live copy of the snapshot** by applying incremental messages, so late joiners see the right state
+  immediately; it overrides `snapshot.viewers` (the hub knows the count). Commands are audit-logged by the hub
+  (it knows the authenticated actor); takeover key presses are redacted to `•` before logging.
+- **`worker.online` message** (hub → viewers) added to the protocol so the UI can show "worker offline".
+- **Screencast runs only while someone watches** (viewer count from the hub); one CDP session per scenario page
+  serves both the screencast and takeover input.
+- **`dev-run` (dashboard mode) creates a `local/dev-run` repo + run row** directly in Postgres and keeps the
+  in-memory recorder (the DB/S3 recorder comes in Phase 5).
+- **Design.** Tailwind v4 tokens as CSS variables (light/dark), component classes as `@utility`, bits-ui for
+  dialogs/tabs/slider/command, lucide icons, system font stack with Japanese fallbacks (no web-font download).
+  Extras: "Miru" mascot whose face mirrors what the run needs, ⌘K command palette, keyboard shortcuts, focus
+  mode, "save this frame", background-tab title flash + optional desktop notification when approval/answers
+  are needed.
+- **Locale:** Paraglide strategy `cookie → preferredLanguage → baseLocale` (en/ja); the switcher sets the cookie.

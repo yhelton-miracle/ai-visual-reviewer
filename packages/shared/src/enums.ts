@@ -96,3 +96,7 @@ export const JOB_NAMES = {
   generateSpecs: 'generate_specs',
   deliverSubmission: 'deliver_submission',
 } as const;
+
+/** Dashboard permission on a run's repo: viewers watch, reviewers control (repo write access). */
+export const ViewerRole = z.enum(['viewer', 'reviewer']);
+export type ViewerRole = z.infer<typeof ViewerRole>;

@@ -1,0 +1,38 @@
+{
+  "name": "@air/dashboard",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite dev --port 5180 --strictPort",
+    "build": "vite build",
+    "start": "PORT=5180 node build",
+    "typecheck": "paraglide-js compile --project ./project.inlang --outdir ./src/lib/paraglide --strategy cookie preferredLanguage baseLocale && svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --threshold error",
+    "test": "vitest run",
+    "e2e": "playwright test"
+  },
+  "imports": {
+    "#lib": "./src/lib/index.ts",
+    "#lib/*": "./src/lib/*"
+  },
+  "devDependencies": {
+    "@inlang/paraglide-js": "^3.5.1",
+    "@lucide/svelte": "^1.95.0",
+    "@playwright/test": "^1.66.1",
+    "@sveltejs/adapter-node": "^6.0.8",
+    "@sveltejs/kit": "^3.6.0",
+    "@sveltejs/vite-plugin-svelte": "^7.4.0",
+    "@tailwindcss/vite": "^4.3.5",
+    "bits-ui": "^2.24.3",
+    "svelte": "^5.63.0",
+    "svelte-check": "^4.8.2",
+    "tailwindcss": "^4.3.5",
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "@air/shared": "workspace:*",
+    "@auth/core": "^0.41.3",
+    "zod": "^4.6.7"
+  }
+}

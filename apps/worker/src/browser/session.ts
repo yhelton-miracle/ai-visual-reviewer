@@ -45,6 +45,24 @@ export class BrowserSession {
   private root = '';
   readonly previewOrigin: string;
   private readonly opts: SessionOptions;
+  private pageListeners = new Set<(sp: ScenarioPage | null) => void>();
+  /** The scenario page currently driven by the agent (null between scenarios). */
+  current: ScenarioPage | null = null;
+
+  /** Subscribe to page changes (screencast/takeover re-attach). Returns an unsubscribe function. */
+  onPage(cb: (sp: ScenarioPage | null) => void): () => void {
+    this.pageListeners.add(cb);
+    return () => this.pageListeners.delete(cb);
+  }
+
+  private setCurrent(sp: ScenarioPage | null) {
+    this.current = sp;
+    for (const cb of this.pageListeners) {
+      try {
+        cb(sp);
+      } catch {}
+    }
+  }
 
   constructor(opts: SessionOptions) {
     this.opts = opts;
@@ -156,11 +174,13 @@ export class BrowserSession {
       this.opts.logs.console('info', `dialog(${d.type()}): ${d.message()}`, page.url());
       void d.accept().catch(() => undefined);
     });
+    this.setCurrent(sp);
     return sp;
   }
 
   /** Stops tracing and closes the context. Returns trace and video paths. */
   async closeScenarioPage(sp: ScenarioPage): Promise<{ tracePath: string | null; videoPath: string | null }> {
+    if (this.current === sp) this.setCurrent(null);
     const tracePath = join(sp.dir, 'trace.zip');
     let traceOk = true;
     await sp.context.tracing.stop({ path: tracePath }).catch(() => {
