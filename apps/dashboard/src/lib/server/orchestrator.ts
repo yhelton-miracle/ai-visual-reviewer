@@ -38,7 +38,8 @@ async function call<T extends z.ZodType>(
       ...init,
       headers: {
         authorization: `Bearer ${INTERNAL_API_SECRET}`,
-        'content-type': 'application/json',
+        // Only with a body: Fastify rejects an empty body declared as JSON (body-less DELETE/POST).
+        ...(init.body !== undefined ? { 'content-type': 'application/json' } : {}),
         ...init.headers,
       },
     });
@@ -68,6 +69,9 @@ export const RepoSettings = z.object({
   fullName: z.string(),
   installed: z.boolean(),
   trusted: z.boolean(),
+  setupScript: z.string().nullable(),
+  secrets: z.array(z.string()),
+  expectedSecrets: z.array(z.string()),
   report: z.record(z.string(), z.unknown()),
   review: z.record(z.string(), z.unknown()),
   server: z.object({ github: z.boolean(), slack: z.boolean(), clickup: z.boolean() }),
@@ -170,6 +174,26 @@ export const orchestrator = {
       ),
     ),
   repoSettings: (repoId: string) => call(`/repos/${encodeURIComponent(repoId)}`, RepoSettings),
+  setTrusted: (repoId: string, trusted: boolean, login: string) =>
+    call(
+      `/repos/${encodeURIComponent(repoId)}`,
+      z.object({ trusted: z.boolean() }),
+      json('PATCH', { trusted, login }),
+    ),
+  setSecret: (repoId: string, name: string, value: string, login: string) =>
+    call(
+      `/repos/${encodeURIComponent(repoId)}/secrets/${encodeURIComponent(name)}`,
+      z.object({ secrets: z.array(z.string()) }),
+      json('PUT', { value, login }),
+    ),
+  deleteSecret: (repoId: string, name: string) =>
+    call(
+      `/repos/${encodeURIComponent(repoId)}/secrets/${encodeURIComponent(name)}`,
+      z.object({ secrets: z.array(z.string()) }),
+      {
+        method: 'DELETE',
+      },
+    ),
   testIntegrations: (repoId: string) =>
     call(`/repos/${encodeURIComponent(repoId)}/integrations/test`, IntegrationChecks, { method: 'POST' }),
   viewerToken: (runId: string, login: string, role: ViewerRole) =>

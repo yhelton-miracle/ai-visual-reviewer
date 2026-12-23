@@ -1,0 +1,16 @@
+**/node_modules
+**/.svelte-kit
+**/build
+**/dist
+**/.turbo
+**/test-results
+**/playwright-report
+**/.specgen
+**/src/lib/paraglide
+.env
+.env.*
+!.env.example
+.git
+.playwright-mcp
+.artifacts
+coverage

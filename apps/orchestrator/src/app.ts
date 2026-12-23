@@ -2,8 +2,9 @@ import { timingSafeEqual } from 'node:crypto';
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import cors from '@fastify/cors';
 import websocket from '@fastify/websocket';
+import rateLimit from '@fastify/rate-limit';
 import { z } from 'zod';
-import { appendEvent, getRepo, getRun, listRuns, type Db } from '@air/db';
+import { appendEvent, getRepo, getRun, listRuns, ping, type Db } from '@air/db';
 import { RunStatus, ViewerRole, type AiReviewConfig, type OrchestratorEnv } from '@air/shared';
 import {
   JwtError,
@@ -37,14 +38,22 @@ export interface AppDeps {
     | 'LOG_LEVEL'
     | 'NODE_ENV'
     | 'PRODUCTION_URL_DENYLIST'
-  >;
+  > &
+    Partial<Pick<OrchestratorEnv, 'SECRETS_ENCRYPTION_KEY'>>;
   db: Db;
   gh?: GithubApp | null;
   queue?: Queue | null;
   storage?: Storage | null;
+  /** Requests per minute per IP on public routes (default 300). */
+  rateLimitMax?: number;
   hub?: Hub;
   integrations?: Integrations;
   logger?: boolean;
+}
+
+/** Strips credentials from a request URL before logging. */
+export function redactUrl(url: string): string {
+  return url.replace(/([?&](?:token|access_token|code)=)[^&#]*/gi, '$1[redacted]');
 }
 
 function safeEqual(a: string, b: string) {
@@ -59,7 +68,19 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; h
     logger:
       deps.logger === false
         ? false
-        : { level: env.LOG_LEVEL, redact: ['req.headers.authorization', 'req.query.token'] },
+        : {
+            level: env.LOG_LEVEL,
+            redact: ['req.headers.authorization', 'req.headers.cookie', 'req.query.token'],
+            serializers: {
+              // WebSocket URLs carry short-lived JWTs in `?token=`: never write them to logs (§5.25).
+              req: (req: { method: string; url: string; hostname?: string; ip?: string }) => ({
+                method: req.method,
+                url: redactUrl(req.url),
+                host: req.hostname,
+                remoteAddress: req.ip,
+              }),
+            },
+          },
   });
   const hub =
     deps.hub ??
@@ -76,7 +97,22 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; h
   await app.register(cors, { origin: [env.DASHBOARD_URL], credentials: true });
   await app.register(websocket, { options: { maxPayload: 1024 * 1024 } });
 
+  // §5.25: per-IP limits for the public surface. /internal is server-to-server behind a shared secret,
+  // WebSockets are long-lived, probes must never be throttled.
+  await app.register(rateLimit, {
+    global: true,
+    max: deps.rateLimitMax ?? (env.NODE_ENV === 'test' ? 10_000 : 300),
+    timeWindow: '1 minute',
+    allowList: (req) => /^\/(internal|ws|health|healthz|readyz)(\/|$|\?)/.test(req.url),
+  });
+
+  // §5.26 probes: liveness never touches dependencies; readiness checks Postgres.
   app.get('/health', async () => ({ ok: true, uptime: process.uptime() }));
+  app.get('/healthz', async () => ({ ok: true, uptime: process.uptime() }));
+  app.get('/readyz', async (_req, reply) => {
+    const dbOk = await ping(db);
+    return reply.code(dbOk ? 200 : 503).send({ ok: dbOk, db: dbOk, queue: !!deps.queue });
+  });
 
   const triggers: TriggerDeps = {
     db,
@@ -201,7 +237,13 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; h
         broadcast: (runId, body) => hub.toViewers(runId, body),
         log: app.log,
       });
-      settingsRoutes(internal, { db, integrations, githubAvailable: !!deps.gh });
+      settingsRoutes(internal, {
+        db,
+        integrations,
+        githubAvailable: !!deps.gh,
+        secretsKey: env.SECRETS_ENCRYPTION_KEY,
+        log: app.log,
+      });
       specsRoutes(internal, { db, queue: deps.queue ?? null });
     },
     { prefix: '/internal' },

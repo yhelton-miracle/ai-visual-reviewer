@@ -5,6 +5,7 @@ import { JOB_NAMES, loadEnv, OrchestratorEnv } from '@air/shared';
 import { buildApp } from './app.ts';
 import { deliverOne } from './review/deliver/index.ts';
 import { integrationsFromEnv } from './review/integrations.ts';
+import { startReaper } from './reaper.ts';
 
 const env = loadEnv(OrchestratorEnv);
 await runMigrations(env.DATABASE_URL);
@@ -12,14 +13,15 @@ const handle = createDb(env.DATABASE_URL);
 const queue = await startQueue(env.DATABASE_URL);
 const gh = GithubApp.fromEnv(env);
 const integrations = integrationsFromEnv(env);
-const { app, hub } = await buildApp({
-  env,
-  db: handle.db,
-  queue,
-  gh,
-  integrations,
-  storage: storageFromEnv(env),
-});
+const storage = storageFromEnv(env);
+const { app, hub } = await buildApp({ env, db: handle.db, queue, gh, integrations, storage });
+if (storage && env.ARTIFACT_RETENTION_DAYS > 0)
+  storage
+    .ensureRetention(env.ARTIFACT_RETENTION_DAYS)
+    .then(() => app.log.info({ days: env.ARTIFACT_RETENTION_DAYS }, 'artifact retention applied'))
+    .catch((e: unknown) =>
+      app.log.warn({ err: e }, 'could not apply artifact retention (set a lifecycle rule manually)'),
+    );
 if (!gh) app.log.warn('GitHub App not configured: webhooks are disabled (POST /api/runs still works)');
 
 // Review deliveries run in the orchestrator: it holds the Slack/ClickUp tokens (workers never see them).
@@ -32,8 +34,16 @@ await queue.work(JOB_NAMES.deliverSubmission, async (data) => {
   );
 });
 
+const stopReaper = startReaper({
+  db: handle.db,
+  gh,
+  broadcast: (runId, body) => hub.toViewers(runId, body),
+  log: app.log,
+});
+
 const shutdown = async (signal: string) => {
   app.log.info({ signal }, 'shutting down');
+  stopReaper();
   await app.close();
   await queue.stop();
   await handle.close();

@@ -187,6 +187,12 @@ export async function runExecuteJob(d: JobDeps, runId: string, signal?: AbortSig
   if (config.auth.setupScript) {
     if (!repo.trusted) {
       d.log.warn({ runId }, 'setup script ignored: repository is not trusted');
+      const warning =
+        '`auth.setupScript` was not run: this repository is not marked trusted in AI Visual Reviewer settings. Scenarios run without the login setup.';
+      await updateRun(d.db, runId, {
+        meta: { ...run.meta, warnings: [...(run.meta.warnings ?? []), warning] },
+      });
+      await syncCheck(d, run, repo, 'running', `⚠️ ${warning}`);
     } else {
       co = await checkout({
         ...(await repoAccess(d, repo)),
@@ -243,6 +249,12 @@ export async function runExecuteJob(d: JobDeps, runId: string, signal?: AbortSig
       await publishRunSummary(d.db, d.gh, runId, { dashboardUrl: d.dashboardUrl, log: d.log });
     else await syncCheck(d, run, repo, final);
     return final;
+  } catch (e) {
+    // §5.26: never re-queued (execute_run has retryLimit 0: UI actions are not replayed automatically).
+    const msg = `Worker error: ${e instanceof Error ? e.message : String(e)}`.slice(0, 500);
+    await setRunStatus(d.db, runId, 'failed', { error: msg }).catch(() => {});
+    await syncCheck(d, run, repo, 'failed', msg);
+    throw e;
   } finally {
     clearInterval(heartbeat);
     await new Promise((r) => setTimeout(r, 300)); // let viewers receive the final messages

@@ -1,0 +1,65 @@
+# Production-style example (§5.27). Copy, adjust and run behind a TLS-terminating reverse proxy:
+#   docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
+# Postgres/S3 here are for a single-host setup; point DATABASE_URL / S3_* at managed services if you have them.
+name: ai-visual-review-prod
+
+x-hardened: &hardened
+  restart: unless-stopped
+  read_only: true
+  tmpfs: ['/tmp']
+  security_opt: ['no-new-privileges:true']
+  cap_drop: ['ALL']
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: air
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: air
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U air -d air']
+      interval: 5s
+      retries: 30
+
+  orchestrator:
+    <<: *hardened
+    build: { context: ., dockerfile: docker/orchestrator.Dockerfile }
+    env_file: .env.prod
+    environment:
+      DATABASE_URL: postgres://air:${POSTGRES_PASSWORD}@postgres:5432/air
+      NODE_ENV: production
+    depends_on: { postgres: { condition: service_healthy } }
+    ports: ['127.0.0.1:4100:4100']
+
+  worker:
+    <<: *hardened
+    build: { context: ., dockerfile: docker/worker.Dockerfile }
+    init: true
+    shm_size: 1gb
+    # The worker never receives integration tokens (SLACK_BOT_TOKEN / CLICKUP_API_TOKEN) or OAuth secrets.
+    env_file: .env.worker
+    environment:
+      DATABASE_URL: postgres://air:${POSTGRES_PASSWORD}@postgres:5432/air
+      ORCHESTRATOR_URL: http://orchestrator:4100
+      NODE_ENV: production
+      HEADLESS: 'true'
+    tmpfs: ['/tmp', '/app/apps/worker/.specgen']
+    depends_on: [orchestrator]
+    deploy: { replicas: 2 }
+
+  dashboard:
+    <<: *hardened
+    build: { context: ., dockerfile: docker/dashboard.Dockerfile }
+    env_file: .env.prod
+    environment:
+      ORCHESTRATOR_URL: http://orchestrator:4100
+      NODE_ENV: production
+      ORIGIN: ${DASHBOARD_URL:?set DASHBOARD_URL}
+    depends_on: [orchestrator]
+    ports: ['127.0.0.1:5180:5180']
+
+volumes:
+  pgdata:

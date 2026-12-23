@@ -2,6 +2,7 @@ import type { AiReviewConfig, Plan } from '@air/shared';
 import { BrowserSession } from '../browser/session.ts';
 import { runPlan, type RunEnd } from '../agent/runner.ts';
 import type { LlmClient } from '../llm/types.ts';
+import { redactingClient } from '../llm/redact.ts';
 import { RunController, type RunSink } from './controller.ts';
 import type { Recorder } from './recorder.ts';
 
@@ -51,7 +52,7 @@ export async function executeRun(
     ctl.setStatus('running');
     await session.start();
     const end = await runPlan(ctl, {
-      llm: p.llm,
+      llm: redactingClient(p.llm, p.secrets),
       model: p.model,
       effort: p.effort ?? 'medium',
       session,

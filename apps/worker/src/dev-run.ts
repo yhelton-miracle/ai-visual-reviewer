@@ -18,6 +18,7 @@ import {
   setRunStatus,
   storageFromEnv,
   UploadQueue,
+  updateRun,
   upsertRepo,
 } from '@air/db';
 import { loadEnv, WorkerEnv } from '@air/shared';
@@ -82,6 +83,11 @@ const abort = new AbortController();
 process.on('SIGINT', () => abort.abort());
 process.on('SIGTERM', () => abort.abort());
 
+// Same liveness signal as the queue worker, so the orchestrator's stale-run reaper leaves us alone.
+const heartbeat = setInterval(
+  () => void updateRun(handle.db, run.id, { heartbeatAt: new Date() }).catch(() => {}),
+  15_000,
+);
 log(`run ${run.id}`);
 log(`open ${env.DASHBOARD_URL}/runs/${run.id}`);
 const result = await executeRun({
@@ -103,6 +109,7 @@ const result = await executeRun({
   },
 });
 
+clearInterval(heartbeat);
 if (recorder instanceof DbRecorder) await recorder.flush();
 await setRunStatus(handle.db, run.id, result.end, result.error ? { error: result.error.message } : {});
 if (recorder instanceof MemoryRecorder && recorder.cost)

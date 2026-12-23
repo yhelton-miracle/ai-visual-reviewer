@@ -1,0 +1,189 @@
+# AI Visual Reviewer
+
+An AI QA engineer for pull requests. When a branch gets a preview deployment, it reads the diff, plans what to test, and drives a real browser through the preview while you watch live. You stay in control throughout: play, pause, step, approve, take over or give instructions. Feature by feature it briefs you on what changed, tests it, and collects your feedback. You then submit one review, which goes to the **GitHub PR**, the linked **ClickUp tasks** and a **Slack** channel. Approved scenarios can become **Playwright regression specs**, delivered as a PR.
+
+```
+push ─▶ GitHub App webhook ─▶ orchestrator ─▶ plan_run (diff → Claude planner) ─▶ plan approval (dashboard)
+                                   │                                                       │
+                                   ▼                                                       ▼
+                     WebSocket hub ◀──── worker (Playwright + agent loop) ◀──── execute_run (guided)
+                         │                                                                 │
+                         ▼                                                                 ▼
+                     dashboard  ── review & submit ──▶ GitHub comment/review · ClickUp comments · Slack thread
+                                ── generate specs  ──▶ verified Playwright specs PR
+```
+
+| App / package | What it does |
+| --- | --- |
+| `apps/orchestrator` | Fastify API, GitHub webhooks, WebSocket hub, Slack/ClickUp/GitHub delivery, stale-run reaper |
+| `apps/worker` | Playwright + Chromium, planner and executor agent loop (Claude), spec generation |
+| `apps/dashboard` | SvelteKit UI: live view, plan editor, guided review, report, settings (English and Japanese) |
+| `apps/demo-target` | Small notes app to test against (`?bug=1` turns on an intentional bug) |
+| `packages/shared` | zod schemas: config, plan, WebSocket protocol, review renderers |
+| `packages/db` | Drizzle schema and migrations, pg-boss queue, S3 storage, encrypted secrets |
+| `packages/github` | GitHub App helpers: check runs, comments, spec PRs |
+
+Node 26 runs TypeScript directly, so the Node apps have no build step. Design choices are recorded in [docs/DECISIONS.md](docs/DECISIONS.md), and the security model in [docs/SECURITY.md](docs/SECURITY.md).
+
+---
+
+## Quick start (local, about 10 minutes)
+
+Requirements: Node 26, pnpm 12 (`npm i -g pnpm@12`), Docker.
+
+```bash
+pnpm install
+cp .env.example .env                      # works as-is for local dev
+docker compose up -d                      # Postgres :5433, S3 (RustFS) :9300, bucket init
+pnpm --filter @air/worker exec playwright install chromium
+
+# four terminals (or your process manager of choice)
+pnpm --filter @air/demo-target dev        # http://localhost:5174
+pnpm --filter @air/orchestrator dev       # http://localhost:4100 (runs migrations on start)
+pnpm --filter @air/dashboard dev          # http://localhost:5180
+pnpm --filter @air/worker dev-run --url http://localhost:5174 \
+  --plan fixtures/demo-plan.json --scripted fixtures/demo-script.json \
+  --setup fixtures/demo-auth.setup.ts --secret TEST_USER_EMAIL=demo@example.com \
+  --secret TEST_USER_PASSWORD=demo1234 --persist
+```
+
+Open the printed `http://localhost:5180/runs/<id>` link. With `DEV_LOGIN` set, you are signed in as a local reviewer. The `--scripted` flag replays a recorded LLM script, so this demo needs no API key. To use Claude, leave out `--scripted`, set `ANTHROPIC_API_KEY`, and drop `--plan` to let the planner work from a real diff.
+
+The full stack with a queue worker (webhooks → plan → execute → specs):
+
+```bash
+pnpm --filter @air/worker start           # consumes plan_run, execute_run, generate_specs
+```
+
+### Checks
+
+```bash
+pnpm lint && pnpm typecheck && pnpm test   # unit + integration (real Chromium, scripted LLM, never the real API)
+pnpm --filter @air/dashboard e2e           # dashboard E2E (starts demo-target, orchestrator, dashboard)
+pnpm smoke                                 # opt-in: real Claude against demo-target (needs ANTHROPIC_API_KEY)
+```
+
+---
+
+## Connect a real repository (about 20 minutes)
+
+### 1. Create a GitHub App
+
+In GitHub, go to **Settings → Developer settings → GitHub Apps → New GitHub App**.
+
+| Setting | Value |
+| --- | --- |
+| Webhook URL | `https://<orchestrator-host>/webhooks/github` |
+| Webhook secret | random string → `GITHUB_WEBHOOK_SECRET` |
+| Repository permissions | Checks **RW**, Pull requests **RW**, Contents **RW** (only needed for spec PRs), Deployments **R**, Metadata **R** |
+| Events | Push, Pull request, Deployment status, Check run, Installation, Installation repositories |
+
+Then generate a private key and set `GITHUB_APP_ID` and `GITHUB_PRIVATE_KEY` (PEM; literal `\n` line breaks are fine). Install the App on a **sandbox repository** first.
+
+### 2. Create a GitHub OAuth App (dashboard sign-in)
+
+Set the callback URL to `https://<dashboard-host>/auth/callback/github`, then set `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`. Access mirrors GitHub:
+
+- **read** permission can watch runs;
+- **write** permission can control runs, review and submit;
+- **admin/maintain** permission can trust the repo and manage its secrets.
+
+Remove `DEV_LOGIN`; it is ignored when `NODE_ENV=production` anyway.
+
+### 3. Add `.ai-review.yml` to the target repository
+
+```yaml
+version: 1
+app:
+  description: "B2B invoicing app. Users create customers and send invoices."
+  baseBranch: main
+preview:
+  source: github-deployments      # or: api (see below)
+  environmentPattern: "Preview*"
+auth:
+  setupScript: e2e/ai-review.setup.ts   # optional; runs only if the repo is marked trusted
+  secrets: [TEST_USER_EMAIL, TEST_USER_PASSWORD]
+allowedOrigins: ["https://*.vercel.app"]
+review:
+  mode: guided                    # brief → test → feedback, feature by feature
+report:
+  github: { enabled: true, mode: comment }      # or: review
+  clickup: { enabled: true, workspaceId: "9012345678" }
+  slack: { enabled: true, channel: "C0123456789", threadPerFeature: true }
+specs:
+  outputDir: e2e/ai-generated
+```
+
+The full reference is in [IMPLEMENTATION_PLAN.md §3.1](docs/IMPLEMENTATION_PLAN.md).
+
+### 4. Secrets, trust and integrations
+
+In the dashboard, open **Settings → your repo**:
+
+- **Secrets:** set `TEST_USER_EMAIL` and the other secrets the config names. Values are encrypted at rest and write-only. The AI only ever sees their names.
+- **Trust:** turn it on only if the repo's `auth.setupScript` should run inside workers.
+- **Test connection:** checks the GitHub App installation, `SLACK_BOT_TOKEN` (needs `chat:write`, `channels:read` and `groups:read`, and the bot must be invited to the channel) and `CLICKUP_API_TOKEN`. Both tokens live **only** on the orchestrator.
+
+### 5. No GitHub Deployments? Trigger runs from CI
+
+Mint a token for the repo:
+
+```bash
+pnpm --filter @air/orchestrator create-token acme/shop "GitHub Actions"
+```
+
+Then add this workflow to the target repository:
+
+```yaml
+# .github/workflows/ai-review.yml (in the target repo)
+on: { push: { branches-ignore: [main] } }
+jobs:
+  trigger:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Wait for preview & trigger AI review
+        run: |
+          PREVIEW_URL="https://${GITHUB_REF_NAME//\//-}.preview.example.com"   # adapt to your platform
+          curl -fsS -X POST "$AI_REVIEW_URL/api/runs" \
+            -H "Authorization: Bearer $AI_REVIEW_TOKEN" -H "Content-Type: application/json" \
+            -d "{\"owner\":\"${GITHUB_REPOSITORY_OWNER}\",\"repo\":\"${GITHUB_REPOSITORY#*/}\",\"branch\":\"${GITHUB_REF_NAME}\",\"sha\":\"${GITHUB_SHA}\",\"previewUrl\":\"${PREVIEW_URL}\"}"
+        env:
+          AI_REVIEW_URL: ${{ vars.AI_REVIEW_URL }}
+          AI_REVIEW_TOKEN: ${{ secrets.AI_REVIEW_TOKEN }}
+```
+
+---
+
+## Deploy
+
+`docker-compose.prod.yml` is a single-host example:
+
+- non-root users, read-only root filesystems and dropped capabilities;
+- the worker on the official Playwright image with `init` and a 1 GB `/dev/shm`;
+- two worker replicas.
+
+```bash
+cp .env.example .env.prod      # orchestrator + dashboard settings (see table below)
+cp .env.example .env.worker    # worker settings: no SLACK/CLICKUP tokens, no OAuth secrets
+docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
+```
+
+Put a TLS reverse proxy in front of `:4100` (orchestrator, including WebSockets) and `:5180` (dashboard).
+
+| Variable | Used by | Notes |
+| --- | --- | --- |
+| `DATABASE_URL` | orchestrator, worker | Postgres 16 |
+| `S3_ENDPOINT`, `S3_PUBLIC_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_REGION` | orchestrator, worker | any S3; the public endpoint is what browsers use for presigned URLs |
+| `JWT_SECRET`, `INTERNAL_API_SECRET`, `WORKER_SHARED_SECRET` | all | `openssl rand -hex 32` each |
+| `SECRETS_ENCRYPTION_KEY` | orchestrator, worker | 64 hex chars; encrypts repo secrets (AES-256-GCM) |
+| `AUTH_SECRET`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` | dashboard | sign-in |
+| `GITHUB_APP_ID`, `GITHUB_PRIVATE_KEY`, `GITHUB_WEBHOOK_SECRET` | orchestrator, worker | GitHub App |
+| `ANTHROPIC_API_KEY`, `PLANNER_MODEL`, `EXECUTOR_MODEL` | worker | defaults `claude-opus-5-5` / `claude-sonnet-5-5` |
+| `SLACK_BOT_TOKEN`, `CLICKUP_API_TOKEN` | **orchestrator only** | review delivery |
+| `ORCHESTRATOR_URL`, `DASHBOARD_URL`, `PUBLIC_ORCHESTRATOR_WS_URL` | all | public URLs (`wss://` in production) |
+| `PRODUCTION_URL_DENYLIST` | orchestrator | e.g. `https://app.acme.io,*.acme.io`: runs against these are refused |
+| `ARTIFACT_RETENTION_DAYS` | orchestrator | S3 lifecycle rule for `runs/` (default 30) |
+
+Probes: `GET /healthz` (liveness) and `GET /readyz` (Postgres) on the orchestrator (`:4100`) and the worker (`:4200`).
+
+CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs lint, typecheck, unit and integration tests against Postgres and S3 services, the dashboard E2E, and Docker image builds. It never calls the real LLM.

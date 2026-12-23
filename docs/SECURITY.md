@@ -1,0 +1,50 @@
+# Security checklist
+
+This page covers every guardrail from [IMPLEMENTATION_PLAN.md §5.25](IMPLEMENTATION_PLAN.md) and the operability items from §5.26. Each entry links to the code that enforces it and the test that proves it. Paths are relative to the repo root.
+
+**Threat model in one paragraph.** The tested web app is *untrusted*: its page text may contain prompt injection, and its code runs in our browser. The tested *repository* is untrusted unless an admin marks it trusted. The LLM is treated as a confused deputy:
+
+- it can only act through narrow browser tools;
+- it never receives secret values;
+- risky actions need a human.
+
+Integration credentials live only on the orchestrator. Workers have no production credentials.
+
+## §5.25 Guardrails
+
+| # | Guardrail | Enforced in | Tested by |
+| --- | --- | --- | --- |
+| 1 | **Only preview/staging URLs.** Runs whose preview URL matches `PRODUCTION_URL_DENYLIST` (or is not http(s)) are refused, both from webhooks and from `POST /api/runs`. | `previewUrlDenied` in `packages/shared/src/util.ts`; `apps/orchestrator/src/github/triggers.ts`; `apps/orchestrator/src/api.ts` | `apps/orchestrator/test/webhooks.integration.test.ts` › *refuses denylisted production URLs* |
+| 2 | **Navigation allowlist** for main-frame navigations (preview origin + `allowedOrigins`). It has two layers: the `navigate` tool refuses before acting, and a context-level route guard aborts any other main-frame navigation (clicks, redirects). | `apps/worker/src/agent/tools.ts` (navigate pre-check); `apps/worker/src/browser/session.ts` (`context.route` guard); `originAllowed` in `packages/shared/src/util.ts` | `apps/worker/test/guardrails.integration.test.ts` › *blocks main-frame navigation…*; `packages/shared/test/util.test.ts` |
+| 3a | **Page text is untrusted.** The executor system prompt says so explicitly. Tools have no file, env or secret access. | `apps/worker/src/agent/prompts/executor.md`; `apps/worker/src/agent/tools.ts` (tool set) | `apps/worker/test/run.integration.test.ts` |
+| 3b | **The LLM never sees secret values.** Agents get secret *names* only; `fill_secret` resolves the value in the worker. Password fields are masked in snapshots. A redacting client at the model boundary replaces any secret value (for example an email echoed by the app) with `[secret:NAME]` in every request. | `apps/worker/src/agent/executor.ts` (names only); `apps/worker/src/browser/snapshot.ts` (password masking); `apps/worker/src/llm/redact.ts`; wired in `apps/worker/src/run/execute.ts` | `apps/worker/test/guardrails.integration.test.ts` › *…never sends secret values to the model*; `apps/worker/test/codegen.test.ts` › *secret redaction…*; `apps/worker/test/snapshot.integration.test.ts` › *masks password values* |
+| 3c | **Secret fields are masked in evidence.** No "after" screenshot for `fill_secret`; displayed args show `••••`; generated specs use `process.env.NAME!`, never values. | `apps/worker/src/agent/tools.ts`; `apps/worker/src/specgen/codegen.ts` | `apps/worker/test/codegen.test.ts` › *never inlines secret values…*; `apps/worker/test/specgen.integration.test.ts` |
+| 4 | **Risky actions always require approval**, even in playing mode: high risk, risky keywords, first use of each secret. | `requiresApproval` in `apps/worker/src/agent/tools.ts`; `apps/worker/src/gate/reducer.ts` | `apps/worker/test/gate.test.ts` › *approval is required even in playing mode*; `apps/worker/test/run.integration.test.ts` (delete flow approvals) |
+| 5 | **Limits:** steps per scenario, run minutes and cost USD, enforced in the loop. Exceeding a limit marks the scenario `blocked` with a reason. | `apps/worker/src/agent/executor.ts`; `apps/worker/src/run/execute.ts` (run deadline) | `apps/worker/test/guardrails.integration.test.ts` › *step limit*, *cost limit* |
+| 6 | **Repo code execution** (`auth.setupScript`) runs only for repos an **admin** marked trusted. Otherwise it is skipped, with a check-run warning and a run warning. The script path must stay inside the checkout. | `apps/worker/src/jobs.ts` (`runExecuteJob`, `resolveInside`); `apps/worker/src/specgen/job.ts`; trust toggle in `apps/orchestrator/src/review/settings.ts` and `apps/dashboard/src/lib/components/settings/SecurityCard.svelte` | `apps/worker/test/jobs.integration.test.ts` › *keeps setup scripts inside the checkout*; `apps/orchestrator/test/hardening.integration.test.ts` › *…toggles trust* |
+| 7 | **Worker containers:** non-root user, read-only root FS (tmpfs for `/tmp` and the spec scratch dir), `no-new-privileges`, all capabilities dropped. No integration tokens or OAuth secrets (separate `.env.worker`). | `docker/worker.Dockerfile`; `docker-compose.prod.yml` | Smoke-run with `--read-only` (see DECISIONS, Phase 8) |
+| 8 | **AuthZ:** dashboard sign-in through GitHub OAuth; access mirrors the user's repo permission, cached 60 s (stricter than the plan's 5 min). Read lets you watch, write lets you control, review and submit, admin/maintain lets you trust the repo and manage secrets. The orchestrator's internal API requires a shared secret; viewer and worker WebSockets require short-lived JWTs. | `apps/dashboard/src/lib/server/permissions.ts`; `apps/dashboard/src/lib/server/guard.ts`; `apps/dashboard/src/lib/server/repo-admin.ts`; `apps/orchestrator/src/app.ts` | `apps/orchestrator/test/app.integration.test.ts` › *protects the internal API*, *rejects bad viewer and worker tokens* |
+| 9 | **Webhook signatures** (`X-Hub-Signature-256`) are verified, and deliveries are deduped by id. | `apps/orchestrator/src/github/webhooks.ts`; `GithubApp.verify` in `packages/github/src/index.ts` | `apps/orchestrator/test/webhooks.integration.test.ts` › *rejects bad signatures with 401*, *dedupes deliveries* |
+| 10 | **API tokens are stored hashed** (SHA-256) and shown once. **Repo secrets** are AES-256-GCM encrypted at rest and write-only: names are listed, values are never returned. | `packages/db/src/secrets.ts`; `apps/orchestrator/src/create-token.ts`; `apps/orchestrator/src/review/settings.ts` | `apps/orchestrator/test/webhooks.integration.test.ts` › *requires a repo token…*; `apps/orchestrator/test/hardening.integration.test.ts` › *keeps repo secrets write-only…* |
+| 11 | **Short JWT TTLs:** viewer tokens 10 min (re-minted by the dashboard), worker tokens 12 h (one run). | `packages/shared/src/jwt.ts` | `apps/orchestrator/test/app.integration.test.ts` |
+| 12 | **CSRF:** Auth.js CSRF for sign-in; same-origin checks on every mutating dashboard API route. | `apps/dashboard/src/lib/server/auth.ts`; `assertSameOrigin` in `apps/dashboard/src/lib/server/guard.ts` | dashboard E2E (`apps/dashboard/e2e/`) |
+| 13 | **Rate limiting** with `@fastify/rate-limit`: 300 requests/min per IP on the public surface (`/api/*`, `/webhooks/*`). Probes, `/internal/*` (shared secret) and WebSockets are exempt. | `apps/orchestrator/src/app.ts` | `apps/orchestrator/test/hardening.integration.test.ts` › *rate-limits the public API…* |
+| 14 | **Submissions:** only users with write permission can edit feedback, submit or resubmit. | `runAccess(event, id, 'reviewer')` in the `apps/dashboard/src/routes/api/runs/[id]/…` routes | `apps/dashboard/e2e/guided.spec.ts` |
+| 15 | **Integration tokens** (`SLACK_BOT_TOKEN`, `CLICKUP_API_TOKEN`) are read only by the orchestrator. They never reach the worker, the LLM context or the target repo. | `apps/orchestrator/src/review/integrations.ts`; `WorkerEnv` has no such fields (`packages/shared/src/env.ts`) | `apps/orchestrator/test/review.integration.test.ts` |
+| 16 | **User text is escaped per destination.** Slack: `&<>`, defused `@here`/`@channel`/`<!…>`. GitHub: HTML and markdown escaped, `@` mentions broken. ClickUp: mentions broken. | `packages/shared/src/review/render.ts`; `escapeMd` in `packages/github/src/index.ts` | `packages/shared/test/review.test.ts` › *escapes user text per destination*; `apps/orchestrator/test/review.integration.test.ts` |
+| 17 | **Posted messages link to the dashboard** (behind auth), never to long-lived public artifact URLs. Screenshots go through `/runs/:id/feedback/:fid/screenshot`, which presigns per request. | `apps/orchestrator/src/review/model.ts`; `apps/dashboard/src/routes/runs/[id]/feedback/[fid]/screenshot/+server.ts` | `apps/orchestrator/test/review.integration.test.ts` |
+| 18 | **No credentials in logs:** `authorization` and cookie headers are redacted, and `?token=`/`?code=` query values are stripped from logged URLs. | `redactUrl` and the logger config in `apps/orchestrator/src/app.ts` | `apps/orchestrator/test/hardening.integration.test.ts` › *never logs WebSocket tokens* |
+| 19 | **The GitHub OAuth token never reaches the browser**: it stays in the encrypted session cookie, and the public session payload omits it. | `apps/dashboard/src/lib/server/auth.ts` | dashboard E2E |
+
+## §5.26 Operability
+
+| Item | Where | Tested by |
+| --- | --- | --- |
+| `/healthz` (liveness) and `/readyz` (Postgres) on the orchestrator and worker | `apps/orchestrator/src/app.ts`; `apps/worker/src/main.ts` | `apps/orchestrator/test/hardening.integration.test.ts` › *serves liveness and readiness probes* |
+| `execute_run` is never retried (`retryLimit 0`). A crashed job marks the run `failed` and updates the check run. | `packages/db/src/queue.ts`; `runExecuteJob` catch in `apps/worker/src/jobs.ts` | n/a (crash path) |
+| Stale-run reaper: `running`/`paused` runs with no heartbeat for 2 min → `failed`, check run closed, viewers told | `apps/orchestrator/src/reaper.ts`; `listStaleRuns` in `packages/db/src/repo.ts`; heartbeats in `apps/worker/src/jobs.ts` and `apps/worker/src/dev-run.ts` | `apps/orchestrator/test/hardening.integration.test.ts` › *reaps runs whose worker stopped…* |
+| Artifact retention: an S3 lifecycle rule on `runs/`, applied at orchestrator startup from `ARTIFACT_RETENTION_DAYS` | `Storage.ensureRetention` in `packages/db/src/storage.ts`; `apps/orchestrator/src/main.ts`; `docker/s3/lifecycle.json` (dev) | Container smoke run (log `artifact retention applied`) |
+
+## Reporting
+
+Please report vulnerabilities privately to the maintainers rather than in a public issue.

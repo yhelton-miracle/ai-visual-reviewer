@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { redactingClient, redactText } from '../src/llm/redact.ts';
 import { generateSpec, specPath, type SpecAction } from '../src/specgen/codegen.ts';
 
 const act = (p: Partial<SpecAction> & { tool: string }): SpecAction => ({
@@ -107,5 +108,53 @@ describe('generateSpec', () => {
     );
     expect(code).not.toContain('process.exit');
     expect(code).toContain('// TODO: fill secret');
+  });
+});
+
+describe('secret redaction at the model boundary (§5.25)', () => {
+  const secrets = new Map([
+    ['TEST_USER_EMAIL', 'demo@example.com'],
+    ['TEST_USER_PASSWORD', 'demo1234'],
+    ['PIN', '42'],
+  ]);
+  it('replaces secret values in any text, longest first, ignoring very short values', () => {
+    expect(redactText('Signed in as demo@example.com (pw demo1234) — 42 notes', secrets)).toBe(
+      'Signed in as [secret:TEST_USER_EMAIL] (pw [secret:TEST_USER_PASSWORD]) — 42 notes',
+    );
+  });
+  it('redacts every request sent to the LLM but leaves image bytes alone', async () => {
+    let seen: unknown;
+    const llm = redactingClient(
+      {
+        create: async (req) => {
+          seen = req;
+          return {} as never;
+        },
+      },
+      secrets,
+    );
+    await llm.create({
+      model: 'm',
+      max_tokens: 1,
+      messages: [
+        {
+          role: 'user',
+          content: [
+            {
+              type: 'tool_result',
+              tool_use_id: 't',
+              content: [
+                { type: 'text', text: 'textbox "Email" value=demo@example.com' },
+                { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: 'demo1234AAAA' } },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    const json = JSON.stringify(seen);
+    expect(json).not.toContain('demo@example.com');
+    expect(json).toContain('[secret:TEST_USER_EMAIL]');
+    expect(json).toContain('demo1234AAAA');
   });
 });

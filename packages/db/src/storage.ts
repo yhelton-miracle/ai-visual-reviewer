@@ -1,5 +1,10 @@
 import { readFile } from 'node:fs/promises';
-import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import {
+  GetObjectCommand,
+  PutBucketLifecycleConfigurationCommand,
+  PutObjectCommand,
+  S3Client,
+} from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 
 export interface StorageConfig {
@@ -35,6 +40,28 @@ export class Storage {
   async putFile(key: string, path: string, contentType: string): Promise<void> {
     await this.put(key, await readFile(path), contentType);
   }
+  /**
+   * §5.26 artifact retention: everything under `runs/` expires after `days`. Applied by the orchestrator at
+   * startup so ARTIFACT_RETENTION_DAYS is the single source of truth (the dev init script uses the default).
+   */
+  async ensureRetention(days: number): Promise<void> {
+    await this.s3.send(
+      new PutBucketLifecycleConfigurationCommand({
+        Bucket: this.bucket,
+        LifecycleConfiguration: {
+          Rules: [
+            {
+              ID: 'artifact-retention',
+              Status: 'Enabled',
+              Filter: { Prefix: 'runs/' },
+              Expiration: { Days: days },
+            },
+          ],
+        },
+      }),
+    );
+  }
+
   async url(key: string, ttlSec = 3600): Promise<string> {
     return getSignedUrl(this.pub, new GetObjectCommand({ Bucket: this.bucket, Key: key }), {
       expiresIn: ttlSec,

@@ -1,6 +1,15 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { getRepo, listRepos, listRuns, type Db } from '@air/db';
+import {
+  deleteRepoSecret,
+  getRepo,
+  listRepos,
+  listRepoSecretNames,
+  listRuns,
+  setRepoSecret,
+  updateRepo,
+  type Db,
+} from '@air/db';
 import { parseConfigObject, type AiReviewConfig } from '@air/shared';
 import type { Integrations } from './integrations.ts';
 
@@ -66,7 +75,14 @@ export async function testClickup(
 /** Repo list + integration health (§5.24 settings page). Never returns token values. */
 export function settingsRoutes(
   internal: FastifyInstance,
-  d: { db: Db; integrations: Integrations; githubAvailable: boolean },
+  d: {
+    db: Db;
+    integrations: Integrations;
+    githubAvailable: boolean;
+    /** Encrypts repo secret values at rest; without it the secrets endpoints answer 503. */
+    secretsKey?: string | undefined;
+    log?: { info(o: object, m?: string): void };
+  },
 ) {
   internal.get('/repos', async () =>
     (await listRepos(d.db)).map((r) => ({
@@ -89,6 +105,10 @@ export function settingsRoutes(
       fullName: `${repo.owner}/${repo.name}`,
       installed: !!repo.installationId,
       trusted: repo.trusted,
+      setupScript: cfg.auth.setupScript ?? null,
+      // Names only: values are write-only and never leave the orchestrator/worker (§5.25).
+      secrets: await listRepoSecretNames(d.db, repo.id),
+      expectedSecrets: cfg.auth.secrets,
       report: cfg.report,
       review: cfg.review,
       server: { github: d.githubAvailable, slack: !!d.integrations.slack, clickup: !!d.integrations.clickup },
@@ -119,5 +139,36 @@ export function settingsRoutes(
           detail: 'The GitHub App is not installed on this repository.',
         };
     return { github, slack, clickup };
+  });
+
+  // ── trust & secrets (admin-only; the dashboard checks the user's repo permission) ─────────────
+  const Login = z.object({ login: z.string().min(1).max(100) });
+  internal.patch('/repos/:repoId', async (req, reply) => {
+    const p = Params.safeParse(req.params);
+    const b = Login.extend({ trusted: z.boolean() }).safeParse(req.body);
+    if (!p.success || !b.success) return reply.code(400).send({ error: 'invalid request' });
+    if (!(await getRepo(d.db, p.data.repoId))) return reply.code(404).send({ error: 'repo not found' });
+    const repo = await updateRepo(d.db, p.data.repoId, { trusted: b.data.trusted });
+    d.log?.info({ repoId: repo.id, trusted: repo.trusted, by: b.data.login }, 'repository trust changed');
+    return { trusted: repo.trusted };
+  });
+
+  const SecretParams = Params.extend({ name: z.string().regex(/^[A-Z][A-Z0-9_]{0,63}$/) });
+  internal.put('/repos/:repoId/secrets/:name', async (req, reply) => {
+    const p = SecretParams.safeParse(req.params);
+    const b = Login.extend({ value: z.string().min(1).max(4096) }).safeParse(req.body);
+    if (!p.success || !b.success) return reply.code(400).send({ error: 'invalid request' });
+    if (!d.secretsKey) return reply.code(503).send({ error: 'SECRETS_ENCRYPTION_KEY is not configured' });
+    if (!(await getRepo(d.db, p.data.repoId))) return reply.code(404).send({ error: 'repo not found' });
+    await setRepoSecret(d.db, p.data.repoId, p.data.name, b.data.value, d.secretsKey);
+    d.log?.info({ repoId: p.data.repoId, secret: p.data.name, by: b.data.login }, 'repository secret set');
+    return { secrets: await listRepoSecretNames(d.db, p.data.repoId) };
+  });
+
+  internal.delete('/repos/:repoId/secrets/:name', async (req, reply) => {
+    const p = SecretParams.safeParse(req.params);
+    if (!p.success) return reply.code(400).send({ error: 'invalid request' });
+    await deleteRepoSecret(d.db, p.data.repoId, p.data.name);
+    return { secrets: await listRepoSecretNames(d.db, p.data.repoId) };
   });
 }

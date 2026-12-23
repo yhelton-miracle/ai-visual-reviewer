@@ -12,6 +12,7 @@
   } from '@lucide/svelte';
   import { m } from '#lib/paraglide/messages.js';
   import { api } from '#lib/review/labels.ts';
+  import SecurityCard from '#lib/components/settings/SecurityCard.svelte';
   import type { PageProps } from './$types';
 
   type Check = { ok: boolean; configured: boolean; detail: string };
@@ -141,4 +142,13 @@
     </ul>
     {#if error}<p class="border-t border-border px-4 py-2 text-sm text-fail">{error}</p>{/if}
   </section>
+
+  <SecurityCard
+    repoId={r.id}
+    trusted={r.trusted}
+    secrets={r.secrets}
+    expected={r.expectedSecrets}
+    setupScript={r.setupScript}
+    admin={data.admin}
+  />
 </div>

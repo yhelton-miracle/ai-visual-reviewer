@@ -1,7 +1,7 @@
 // Worker process (§4): consumes plan_run, execute_run and generate_specs from pg-boss, one job at a time per process.
 import { createServer } from 'node:http';
 import pino from 'pino';
-import { createDb, getRepo, startQueue, storageFromEnv } from '@air/db';
+import { createDb, getRepo, ping, startQueue, storageFromEnv } from '@air/db';
 import { GithubApp } from '@air/github';
 import { JOB_NAMES, loadEnv, RunJob, WorkerEnv } from '@air/shared';
 import { AnthropicLlmClient } from './llm/anthropic.ts';
@@ -78,9 +78,16 @@ await queue.work(
   ),
 );
 
+// §5.26 probes: /healthz (process alive, current job), /readyz (Postgres reachable). /health is kept for compatibility.
 const health = createServer((req, res) => {
-  res.writeHead(req.url === '/health' ? 200 : 404, { 'content-type': 'application/json' });
-  res.end(JSON.stringify(req.url === '/health' ? { ok: true, busy: current } : { error: 'not found' }));
+  const send = (code: number, body: object) => {
+    res.writeHead(code, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(body));
+  };
+  const path = (req.url ?? '').split('?')[0];
+  if (path === '/health' || path === '/healthz') return send(200, { ok: true, busy: current });
+  if (path === '/readyz') return void ping(handle.db).then((ok) => send(ok ? 200 : 503, { ok, db: ok }));
+  send(404, { error: 'not found' });
 });
 health.listen(env.WORKER_PORT, () => log.info({ port: env.WORKER_PORT }, 'worker ready'));
 

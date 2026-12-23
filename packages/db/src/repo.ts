@@ -105,6 +105,7 @@ export async function setRunStatus(db: Db, id: string, status: RunStatus, extra:
   const patch: Partial<typeof s.runs.$inferInsert> = { status, ...extra };
   if (status === 'running' && !extra.startedAt)
     patch.startedAt = sql`coalesce(${s.runs.startedAt}, now())` as never;
+  if (status === 'running') patch.heartbeatAt = new Date(); // a resumed run gets a fresh liveness window
   if (TERMINAL_RUN_STATUSES.includes(status) || status === 'awaiting_review') patch.finishedAt = new Date();
   return updateRun(db, id, patch);
 }
@@ -566,4 +567,32 @@ export async function listGeneratedSpecs(db: Db, runId: string) {
 
 export async function setGeneratedSpecsPr(db: Db, ids: string[], prUrl: string) {
   if (ids.length) await db.update(s.generatedSpecs).set({ prUrl }).where(inArray(s.generatedSpecs.id, ids));
+}
+
+// ---------------- operability (§5.26) ----------------
+/**
+ * Runs a worker owns (`running`/`paused`) whose last heartbeat — or start, if none yet — is older than
+ * `olderThanMs`. The worker beats every 15 s, so 2 minutes means it is gone.
+ */
+export async function listStaleRuns(db: Db, olderThanMs: number): Promise<RunRow[]> {
+  const cutoff = new Date(Date.now() - olderThanMs);
+  return db
+    .select()
+    .from(s.runs)
+    .where(
+      and(
+        inArray(s.runs.status, ['running', 'paused']),
+        sql`coalesce(${s.runs.heartbeatAt}, ${s.runs.startedAt}, ${s.runs.createdAt}) < ${cutoff}`,
+      ),
+    );
+}
+
+/** Readiness probe: one round trip to Postgres. */
+export async function ping(db: Db): Promise<boolean> {
+  try {
+    await db.execute(sql`select 1`);
+    return true;
+  } catch {
+    return false;
+  }
 }

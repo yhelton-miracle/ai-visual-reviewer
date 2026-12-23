@@ -275,3 +275,52 @@ Non-obvious choices made while implementing `IMPLEMENTATION_PLAN.md`, newest las
 - **UI:** a "Regression specs" card on the report shows a pipeline stepper, verified/PR chips, and one row per
   spec with step and TODO counts. Each row expands into a line-numbered, token-highlighted code view (plain
   text spans, no `{@html}`) with copy and download buttons and the verify output when a spec failed.
+
+## Phase 8: Hardening, security, deployment
+
+- **Secrets are redacted at the model boundary.** Masking password fields was not enough. A secret typed into a
+  plain text field, or echoed by the app ("Signed in as demo@example.com"), would reach the model through a
+  snapshot. `redactingClient` wraps the LLM client once in `executeRun` and replaces every secret value (4+
+  chars, longest first) with `[secret:NAME]` in each request. It leaves base64 image bytes alone. Screenshots
+  can still show text the app renders. They are sent only on `snapshot({screenshot:true})`, and fill_secret
+  fields have no "after" shot.
+- **Trust and secrets need GitHub admin/maintain, not write.** Trusting a repo lets its code run in workers
+  next to its secrets, so it gets a higher bar than controlling a run. `repoAccess()` returns `{ role, admin }`
+  from one cached permissions call. Secret values are write-only end to end: the PUT carries the value, and
+  every response lists names only.
+- **The permission cache is 60 s** (the plan says "cache 5 min"). It is a little more GitHub traffic, but a
+  revoked user loses access within a minute.
+- **Rate limiting** uses `@fastify/rate-limit`, global with an allow-list: `/internal/*` (server-to-server
+  behind the shared secret), `/ws/*` (long-lived, JWT) and probes are exempt. Everything else, which is the
+  public API and webhooks, gets 300/min per IP. The limit is high in tests (`rateLimitMax` overrides it).
+- **Logs never contain tokens.** WebSocket URLs carry JWTs in `?token=`. A pino `req` serializer runs
+  `redactUrl` on the URL, and authorization/cookie headers are redacted.
+- **Stale-run reaper** runs every 30 s in the orchestrator. A `running`/`paused` run whose
+  `coalesce(heartbeat_at, started_at, created_at)` is older than 2 minutes becomes `failed`, is never re-queued,
+  gets its check run updated, and its viewers are told. `setRunStatus('running')` refreshes `heartbeat_at`, so
+  a resumed run gets a fresh window. `dev-run` now sends heartbeats too.
+- **A crashed `execute_run`** (an exception escaping `executeRun`) marks the run `failed` and syncs the check
+  run before rethrowing. pg-boss never retries it (retryLimit 0).
+- **Artifact retention** is applied by the orchestrator at startup (`PutBucketLifecycleConfiguration`, prefix
+  `runs/`, `ARTIFACT_RETENTION_DAYS`). It is best-effort: if the provider refuses, a warning tells you to set
+  the rule manually. The dev init script still installs the 30-day default.
+- **Probes:** `/healthz` (process only) and `/readyz` (Postgres `select 1`) on both services. `/health` is
+  kept for existing callers.
+- **Dashboard client fix:** the orchestrator client sent `content-type: application/json` on body-less
+  requests, and Fastify rejects an empty JSON body (`DELETE` returned 400). The header is now sent only with a
+  body.
+- **Docker images** install the workspace with `pnpm install --frozen-lockfile --prod --filter <app>...` and
+  run TypeScript directly:
+  - The **worker** uses `mcr.microsoft.com/playwright:v1.66.1-noble` (browsers and system libraries) with the
+    Node 26 binary copied from `node:26-bookworm-slim`. The Playwright image ships an older Node, and we need
+    native TS stripping. It runs as `pwuser`. `.specgen/` must be writable (a tmpfs under a read-only root FS),
+    because generated specs resolve `@playwright/test` from the worker package.
+  - The **dashboard** ships its installed workspace, because adapter-node keeps runtime `dependencies`
+    (including the TypeScript `@air/shared`) external.
+  - Verified locally: the orchestrator starts with `--read-only`, reports `/readyz` ok and applies retention;
+    the worker image launches Chromium as uid 1001 on a read-only FS.
+- **`docker-compose.prod.yml`** gives the worker its own env file, so integration tokens and OAuth secrets
+  cannot leak into it by accident.
+- **CI** reuses the dev `docker-compose.yml` for Postgres and S3. The dashboard E2E relies on
+  `playwright.config.ts` `webServer` entries, and an image-build matrix keeps the Dockerfiles honest. No job
+  has an `ANTHROPIC_API_KEY`.
