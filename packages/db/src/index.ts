@@ -6,3 +6,4 @@ export * from './secrets.ts';
 export { runMigrations, MIGRATIONS_DIR } from './migrate.ts';
 export { createTestDb } from './testing.ts';
 export * from './queue.ts';
+export * from './storage.ts';

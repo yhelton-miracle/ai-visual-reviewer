@@ -13,7 +13,7 @@ import {
   type RepoRow,
   type RunRow,
 } from '@air/db';
-import { updateCheckRun, type GithubApp } from '@air/github';
+import { publishRunSummary, updateCheckRun, type GithubApp } from '@air/github';
 import { JOB_NAMES, type AiReviewConfig, type Plan, type RunStatus } from '@air/shared';
 import { signJwt, WORKER_TOKEN_TTL_SEC } from '@air/shared/jwt';
 import { planChange } from './agent/planner.ts';
@@ -24,7 +24,7 @@ import { DbRecorder } from './run/db-recorder.ts';
 import type { RunSink } from './run/controller.ts';
 import { executeRun } from './run/execute.ts';
 import { wireLive } from './run/live-wiring.ts';
-import { UploadQueue, type Storage } from './storage.ts';
+import { UploadQueue, type Storage } from '@air/db';
 
 export interface JobDeps {
   db: Db;
@@ -239,15 +239,9 @@ export async function runExecuteJob(d: JobDeps, runId: string, signal?: AbortSig
     await recorder.flush();
     const final: RunStatus = result.end;
     await setRunStatus(d.db, runId, final, result.error ? { error: result.error.message } : {});
-    await syncCheck(
-      d,
-      run,
-      repo,
-      final,
-      final === 'awaiting_review'
-        ? 'The AI run finished. Open the dashboard to review each feature and submit.'
-        : undefined,
-    );
+    if (final === 'awaiting_review')
+      await publishRunSummary(d.db, d.gh, runId, { dashboardUrl: d.dashboardUrl, log: d.log });
+    else await syncCheck(d, run, repo, final);
     return final;
   } finally {
     clearInterval(heartbeat);

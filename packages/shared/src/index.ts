@@ -6,3 +6,4 @@ export * from './protocol.ts';
 export * from './env.ts';
 export * from './util.ts';
 export * from './jsonschema.ts';
+export * from './report.ts';

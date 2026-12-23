@@ -1,3 +1,4 @@
+import { checkConclusion } from '../src/report.ts';
 import { describe, expect, it } from 'vitest';
 import {
   ClientMessage,
@@ -228,5 +229,28 @@ describe('protocol', () => {
     expect(f?.seq).toBe(4_000_000_000);
     expect([...f!.jpeg]).toEqual([...jpeg]);
     expect(decodeFrame(new Uint8Array([2, 0, 0, 0, 0]))).toBeNull();
+  });
+});
+
+describe('checkConclusion', () => {
+  const s = (
+    id: string,
+    attempt: number,
+    ai: 'pass' | 'fail' | 'blocked' | null,
+    human: 'pass' | 'fail' | null,
+  ) => ({
+    planScenarioId: id,
+    featureId: 'f',
+    attempt,
+    aiVerdict: ai ? { verdict: ai, summary: '', observations: [], checks: [] } : null,
+    humanVerdict: human,
+  });
+  it('follows §5.20 and only counts the latest attempt', () => {
+    expect(checkConclusion([])).toBe('neutral');
+    expect(checkConclusion([s('a', 1, 'pass', null)])).toBe('neutral');
+    expect(checkConclusion([s('a', 1, 'fail', null)])).toBe('failure');
+    expect(checkConclusion([s('a', 1, 'fail', 'pass')])).toBe('success');
+    expect(checkConclusion([s('a', 1, 'pass', 'pass'), s('b', 1, 'pass', 'fail')])).toBe('failure');
+    expect(checkConclusion([s('a', 1, 'fail', null), s('a', 2, 'pass', 'pass')])).toBe('success');
   });
 });

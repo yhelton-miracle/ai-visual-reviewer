@@ -1,4 +1,13 @@
-import { FeatureView, Plan, RunSnapshot, RunSummary, type ViewerRole } from '@air/shared';
+import {
+  FeatureView,
+  Plan,
+  RunReport,
+  RunSnapshot,
+  RunSummary,
+  ScenarioView,
+  type HumanVerdict,
+  type ViewerRole,
+} from '@air/shared';
 import { z } from 'zod';
 import { INTERNAL_API_SECRET, ORCHESTRATOR_URL } from '$app/env/private';
 
@@ -78,6 +87,25 @@ export const orchestrator = {
     call(`/runs/${encodeURIComponent(id)}/plan`, z.object({ version: z.number(), status: z.string() }), {
       method: 'PUT',
       body: JSON.stringify(body),
+    }),
+  getReport: (id: string) => call(`/runs/${encodeURIComponent(id)}/report`, RunReport),
+  setVerdict: (
+    id: string,
+    scenarioId: string,
+    body: { verdict: HumanVerdict | null; note?: string | null; login: string },
+  ) =>
+    call(
+      `/runs/${encodeURIComponent(id)}/scenarios/${encodeURIComponent(scenarioId)}/verdict`,
+      ScenarioView,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+    ),
+  acceptAiPassed: (id: string, login: string) =>
+    call(`/runs/${encodeURIComponent(id)}/verdicts/accept-ai-passed`, z.object({ updated: z.number() }), {
+      method: 'POST',
+      body: JSON.stringify({ login }),
     }),
   abort: (id: string) =>
     call(`/runs/${encodeURIComponent(id)}/abort`, z.object({ ok: z.boolean() }), { method: 'POST' }),

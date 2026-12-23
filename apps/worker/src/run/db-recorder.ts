@@ -18,7 +18,7 @@ import {
   type Db,
 } from '@air/db';
 import type { Plan } from '@air/shared';
-import type { Storage, UploadQueue } from '../storage.ts';
+import type { Storage, UploadQueue } from '@air/db';
 import type { ActionResultPatch, NewAction, NewFeedback, Recorder } from './recorder.ts';
 
 /**

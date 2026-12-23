@@ -18,7 +18,7 @@ Non-obvious choices made while implementing `IMPLEMENTATION_PLAN.md`, newest las
 - **Local S3 = RustFS, not MinIO.** MinIO stopped publishing public Docker images (pull is denied), so local dev
   uses `rustfs/rustfs` (MinIO-compatible, Apache-2.0) + `amazon/aws-cli` for bucket/CORS/lifecycle init.
   Code only uses the generic S3 API, so production can use any S3 provider.
-- **Ports.** Postgres 5433, S3 9100 (console 9101), orchestrator 4100, worker health 4200, dashboard 5180,
+- **Ports.** Postgres 5433, S3 9300 (console 9301; 9100 clashed with a local Dart/Flutter tool), orchestrator 4100, worker health 4200, dashboard 5180,
   demo-target 5174 — chosen to avoid common local conflicts (5432, 9000, 5173).
 - **SvelteKit 3 conventions.** Config lives in `sveltekit({...})` inside `vite.config.ts` (no `svelte.config.js`),
   `#lib` subpath imports replace `$lib`, `class:` directives are deprecated (use `class={[…, {…}]}`).
@@ -138,3 +138,38 @@ Non-obvious choices made while implementing `IMPLEMENTATION_PLAN.md`, newest las
   cross-site writes without a separate CSRF token.
 - **Acceptance limits:** the real GitHub App flow (sandbox app and repo) cannot run in CI. Webhooks, check runs
   and repo reads are tested against msw, and checkout and diff against real local git repos (`file://`).
+
+## Phase 5 — Evidence, verdicts, reporting
+
+- **S3 helpers moved to `@air/db`** (`Storage`, `UploadQueue`, `storageFromEnv`), because the orchestrator now
+  presigns artifact URLs too.
+- **Artifacts go through the report, not a public prefix.** `GET /internal/runs/:id/report` returns 1-hour
+  presigned URLs for screenshots, traces and video. The dashboard serves it only after the repo permission
+  check, and a key is presigned only when it sits under `runs/<runId>/`. The trace link uses
+  `trace.playwright.dev/?trace=<presigned>` (bucket CORS allows that origin). Check-run images are not used
+  yet: they would need long-lived public URLs. The PR comment links to the report instead.
+- **Console/network errors are persisted** as `log.console` / `log.network` events tagged with the current
+  scenario: console errors and warnings, plus requests that failed or returned ≥ 400. The cap is 500 per
+  run, so a noisy page cannot flood the DB. Successful traffic stays in the live view only.
+- **Check conclusion (§5.20)** is computed in `@air/shared` (`checkConclusion`) over the latest attempt of each
+  scenario. `awaiting_review` now maps to `neutral` with the title "Awaiting human review" (it was
+  `action_required` in Phase 4). Human verdicts can turn it into success or failure.
+- **`publishRunSummary` (in `@air/github`)** rewrites the check-run output and the single PR comment
+  (`<!-- ai-visual-review -->` marker, found by paginating the comments). It runs when the worker finishes and
+  after every verdict change. GitHub errors are logged, never thrown. User text is escaped for markdown tables,
+  and `@mentions` are neutralized with a zero-width space.
+- **Run completion** is not triggered by scenario verdicts. It happens on **Submit review** (Phase 6, as the plan
+  anticipates), so verdicts on the report page are optional detail.
+- **Report UI extras:**
+  - a confirmation progress ring;
+  - a clickable verdict strip (one segment per scenario; faded until a human confirms);
+  - filters for All / Problems / Needs your verdict;
+  - an action filmstrip with a before/after lightbox (← →);
+  - J/K to move, P/F to set a verdict;
+  - notes saved on blur.
+- **Local S3 port moved to 9300/9301.** A local Dart/Flutter tool was bound to 127.0.0.1:9100 and shadowed the
+  container for `localhost`.
+- **`pnpm --filter @air/worker seed-demo [--bug]`** runs the scripted demo through the real DB + S3 recorder and
+  leaves an `awaiting_review` run, for UI work without a GitHub App or an API key.
+- **pnpm build scripts:** `allowBuilds: { esbuild: false }`. esbuild ships prebuilt binaries, so its install
+  script is not needed. pnpm 12 failed the install while the decision was pending.

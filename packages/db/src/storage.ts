@@ -73,3 +73,22 @@ export class UploadQueue {
     while (this.inflight.size) await Promise.allSettled([...this.inflight]);
   }
 }
+
+/** Storage from the shared S3_* env vars. */
+export function storageFromEnv(env: {
+  S3_ENDPOINT: string;
+  S3_PUBLIC_ENDPOINT?: string | undefined;
+  S3_REGION: string;
+  S3_BUCKET: string;
+  S3_ACCESS_KEY: string;
+  S3_SECRET_KEY: string;
+}): Storage {
+  return new Storage({
+    endpoint: env.S3_ENDPOINT,
+    publicEndpoint: env.S3_PUBLIC_ENDPOINT,
+    region: env.S3_REGION,
+    bucket: env.S3_BUCKET,
+    accessKey: env.S3_ACCESS_KEY,
+    secretKey: env.S3_SECRET_KEY,
+  });
+}

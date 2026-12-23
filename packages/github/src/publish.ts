@@ -1,0 +1,74 @@
+import { getRepo, getRun, listFeatures, listScenarios, type Db } from '@air/db';
+import { checkConclusion, latestAttempts, type AiReviewConfig } from '@air/shared';
+import { renderRunSummary, updateCheckRun, upsertMarkerComment, type GithubApp } from './index.ts';
+
+/**
+ * Mirrors a run's verdicts on GitHub (§5.20): check-run summary + conclusion and, when a PR exists, the single
+ * marker comment. From Phase 6 the submitted review takes over the comment (see submission pipeline); until a
+ * submission exists this keeps the PR informed. Never throws: GitHub being down must not fail a run.
+ */
+export async function publishRunSummary(
+  db: Db,
+  gh: GithubApp | null,
+  runId: string,
+  opts: { dashboardUrl: string; comment?: boolean; log?: { warn(o: object, m?: string): void } },
+): Promise<void> {
+  if (!gh) return;
+  try {
+    const run = await getRun(db, runId);
+    const repo = run && (await getRepo(db, run.repoId));
+    if (!run || !repo?.installationId) return;
+    const [features, scenarios] = await Promise.all([listFeatures(db, runId), listScenarios(db, runId)]);
+    const featureTitle = new Map(features.map((f) => [f.id, f.title]));
+    const latest = latestAttempts(scenarios).sort((a, b) => a.ord - b.ord);
+    const reportUrl = `${opts.dashboardUrl}/runs/${runId}/report`;
+    const conclusion = checkConclusion(latest);
+    const humanDone = latest.length > 0 && latest.every((s) => s.humanVerdict);
+    const summary = renderRunSummary({
+      heading: 'AI visual review',
+      intro:
+        conclusion === 'neutral'
+          ? 'The AI finished testing. A reviewer still needs to confirm the results.'
+          : humanDone
+            ? 'Results confirmed by a reviewer.'
+            : 'The AI found problems that need a look.',
+      reportUrl,
+      scenarios: latest.map((s) => ({
+        id: s.id,
+        featureTitle: (s.featureId && featureTitle.get(s.featureId)) || '—',
+        title: s.title,
+        ai: s.aiVerdict?.verdict ?? null,
+        human: s.humanVerdict,
+      })),
+    });
+    const octo = await gh.installation(repo.installationId);
+    if (run.checkRunId && ['awaiting_review', 'completed'].includes(run.status)) {
+      await updateCheckRun(octo, {
+        owner: repo.owner,
+        repo: repo.name,
+        checkRunId: run.checkRunId,
+        status: run.status,
+        detailsUrl: reportUrl,
+        summary,
+        conclusion,
+        title:
+          conclusion === 'neutral'
+            ? 'Awaiting human review'
+            : conclusion === 'success'
+              ? 'All scenarios confirmed'
+              : 'Problems found',
+      });
+    }
+    const cfg = run.config as AiReviewConfig;
+    if (opts.comment !== false && run.prNumber && cfg.report.github.enabled) {
+      await upsertMarkerComment(octo, {
+        owner: repo.owner,
+        repo: repo.name,
+        issueNumber: run.prNumber,
+        body: summary,
+      });
+    }
+  } catch (e) {
+    opts.log?.warn({ err: e, runId }, 'publishing the run summary to GitHub failed');
+  }
+}

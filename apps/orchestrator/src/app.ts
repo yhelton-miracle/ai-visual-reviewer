@@ -3,8 +3,8 @@ import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import cors from '@fastify/cors';
 import websocket from '@fastify/websocket';
 import { z } from 'zod';
-import { appendEvent, getRepo, getRun, listRuns, type Db, type RepoRow, type RunRow } from '@air/db';
-import { RunStatus, ViewerRole, type OrchestratorEnv, type RunSummary } from '@air/shared';
+import { appendEvent, getRepo, getRun, listRuns, type Db } from '@air/db';
+import { RunStatus, ViewerRole, type OrchestratorEnv } from '@air/shared';
 import {
   JwtError,
   signJwt,
@@ -14,8 +14,11 @@ import {
   WorkerClaims,
 } from '@air/shared/jwt';
 import type { GithubApp } from '@air/github';
-import type { Queue } from '@air/db';
+import type { Queue, Storage } from '@air/db';
 import { Hub } from './hub.ts';
+import { reportRoutes } from './report.ts';
+import { toRunSummary } from './summary.ts';
+export { toRunSummary } from './summary.ts';
 import { planRoutes, publicApiRoutes } from './api.ts';
 import { webhookRoutes } from './github/webhooks.ts';
 import type { TriggerDeps } from './github/triggers.ts';
@@ -34,24 +37,9 @@ export interface AppDeps {
   db: Db;
   gh?: GithubApp | null;
   queue?: Queue | null;
+  storage?: Storage | null;
   hub?: Hub;
   logger?: boolean;
-}
-
-export function toRunSummary(run: RunRow, repo: RepoRow): RunSummary {
-  return {
-    id: run.id,
-    repo: `${repo.owner}/${repo.name}`,
-    branch: run.branch,
-    headSha: run.headSha,
-    prNumber: run.prNumber,
-    previewUrl: run.previewUrl,
-    status: run.status,
-    costUsd: run.costUsd,
-    createdAt: run.createdAt.toISOString(),
-    startedAt: run.startedAt?.toISOString() ?? null,
-    finishedAt: run.finishedAt?.toISOString() ?? null,
-  };
 }
 
 function safeEqual(a: string, b: string) {
@@ -188,6 +176,13 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; h
       });
 
       planRoutes(internal, triggers);
+      reportRoutes(internal, {
+        db,
+        storage: deps.storage ?? null,
+        gh: deps.gh ?? null,
+        dashboardUrl: env.DASHBOARD_URL,
+        log: app.log,
+      });
     },
     { prefix: '/internal' },
   );

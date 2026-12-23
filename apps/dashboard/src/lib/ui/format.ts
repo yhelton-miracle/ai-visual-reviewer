@@ -110,3 +110,18 @@ export const TONE_DOT: Record<Tone, string> = {
   info: 'bg-info',
   neutral: 'bg-faint',
 };
+
+/** "4m 12s" / "1h 03m" between two ISO timestamps (or until now). */
+export function duration(from: string | null | undefined, to?: string | null): string {
+  if (!from) return '—';
+  const ms = Math.max(0, (to ? Date.parse(to) : Date.now()) - Date.parse(from));
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ${String(s % 60).padStart(2, '0')}s`;
+  return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
+}
+
+export function compact(n: number): string {
+  return new Intl.NumberFormat(undefined, { notation: 'compact', maximumFractionDigits: 1 }).format(n);
+}

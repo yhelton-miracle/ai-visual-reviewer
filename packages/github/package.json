@@ -11,6 +11,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@air/db": "workspace:*",
     "@air/shared": "workspace:*",
     "@octokit/app": "^16.1.5",
     "@octokit/rest": "^22.0.1",

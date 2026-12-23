@@ -22,7 +22,7 @@ services:
       RUSTFS_ACCESS_KEY: airminio
       RUSTFS_SECRET_KEY: airminio-secret
       RUSTFS_CONSOLE_ENABLE: 'true'
-    ports: ['9100:9000', '9101:9001']
+    ports: ['9300:9000', '9301:9001']
     volumes: [s3data:/data]
     command: ['/data']
 

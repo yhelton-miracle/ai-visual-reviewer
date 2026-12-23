@@ -99,11 +99,7 @@ export function checkStateFor(status: RunStatus): CheckState {
     case 'paused':
       return { status: 'in_progress', title: 'Paused by a reviewer' };
     case 'awaiting_review':
-      return {
-        status: 'completed',
-        conclusion: 'action_required',
-        title: 'Tested — waiting for human review',
-      };
+      return { status: 'completed', conclusion: 'neutral', title: 'Awaiting human review' };
     case 'completed':
       return { status: 'completed', conclusion: 'success', title: 'Review submitted' };
     case 'failed':
@@ -153,9 +149,18 @@ export async function updateCheckRun(
     summary?: string;
     text?: string;
     detailsUrl?: string;
+    /** Overrides the status-derived conclusion/title (final human-confirmed outcome, §5.20). */
+    conclusion?: CheckState['conclusion'];
+    title?: string;
+    images?: { alt: string; image_url: string; caption?: string }[];
   },
 ): Promise<void> {
-  const st = checkStateFor(p.status);
+  const base = checkStateFor(p.status);
+  const st: CheckState = {
+    ...base,
+    ...(p.conclusion ? { status: 'completed' as const, conclusion: p.conclusion } : {}),
+    ...(p.title ? { title: p.title } : {}),
+  };
   await octo.rest.checks.update({
     owner: p.owner,
     repo: p.repo,
@@ -167,6 +172,7 @@ export async function updateCheckRun(
       title: st.title,
       summary: (p.summary ?? st.title).slice(0, 65_000),
       ...(p.text ? { text: p.text.slice(0, 65_000) } : {}),
+      ...(p.images?.length ? { images: p.images.slice(0, 3) } : {}),
     },
   });
 }
@@ -204,3 +210,82 @@ export async function findPullRequest(octo: RestOctokit, owner: string, repo: st
     ? { number: pr.number, title: pr.title, body: pr.body ?? '', baseRef: pr.base.ref, baseSha: pr.base.sha }
     : null;
 }
+
+// ── PR comment & summary ───────────────────────────────────────────────────
+/** Hidden marker: the bot keeps exactly one comment per PR and edits it (§5.20). */
+export const COMMENT_MARKER = '<!-- ai-visual-review -->';
+
+/** Escapes text for a GitHub-markdown table cell / inline context. */
+export function escapeMd(s: string): string {
+  return s
+    .replace(/\r?\n/g, ' ')
+    .replace(/[\\`*_{}[\]<>|#]/g, (c) => `\\${c}`)
+    .replace(/@(?=\w)/g, '@\u200b') // never ping people from user text
+    .trim();
+}
+
+export async function upsertMarkerComment(
+  octo: RestOctokit,
+  p: { owner: string; repo: string; issueNumber: number; body: string },
+): Promise<{ id: number; url: string; created: boolean }> {
+  const body = p.body.includes(COMMENT_MARKER) ? p.body : `${COMMENT_MARKER}\n${p.body}`;
+  const comments = await octo.paginate(octo.rest.issues.listComments, {
+    owner: p.owner,
+    repo: p.repo,
+    issue_number: p.issueNumber,
+    per_page: 100,
+  });
+  const mine = comments.find((c) => c.body?.includes(COMMENT_MARKER));
+  if (mine) {
+    const res = await octo.rest.issues.updateComment({
+      owner: p.owner,
+      repo: p.repo,
+      comment_id: mine.id,
+      body,
+    });
+    return { id: res.data.id, url: res.data.html_url, created: false };
+  }
+  const res = await octo.rest.issues.createComment({
+    owner: p.owner,
+    repo: p.repo,
+    issue_number: p.issueNumber,
+    body,
+  });
+  return { id: res.data.id, url: res.data.html_url, created: true };
+}
+
+export interface SummaryScenario {
+  id: string;
+  featureTitle: string;
+  title: string;
+  ai: 'pass' | 'fail' | 'blocked' | null;
+  human: 'pass' | 'fail' | null;
+}
+
+const ICON = { pass: '✅ pass', fail: '❌ fail', blocked: '⛔ blocked' } as const;
+
+/** Markdown table for the check run output and the PR comment. */
+export function renderRunSummary(p: {
+  heading: string;
+  intro?: string;
+  scenarios: SummaryScenario[];
+  reportUrl: string;
+}): string {
+  const rows = p.scenarios.map(
+    (s) =>
+      `| ${escapeMd(s.featureTitle)} | ${escapeMd(s.title)} | ${s.ai ? ICON[s.ai] : '—'} | ${s.human ? ICON[s.human] : '⏳'} | [evidence](${p.reportUrl}#scenario-${s.id}) |`,
+  );
+  return [
+    `### ${p.heading}`,
+    p.intro ?? '',
+    '',
+    '| Feature | Scenario | AI | Human | |',
+    '|---|---|---|---|---|',
+    ...rows,
+    '',
+    `[Open the full report](${p.reportUrl})`,
+  ]
+    .filter((l, i) => l !== '' || i > 0)
+    .join('\n');
+}
+export { publishRunSummary } from './publish.ts';

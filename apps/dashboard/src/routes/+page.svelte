@@ -115,7 +115,9 @@
           <a
             href={r.status === 'awaiting_plan_approval' || r.status === 'planning'
               ? `/runs/${r.id}/plan`
-              : `/runs/${r.id}`}
+              : r.status === 'awaiting_review' && !r.live.worker
+                ? `/runs/${r.id}/report`
+                : `/runs/${r.id}`}
             class="card group flex flex-wrap items-center gap-x-6 gap-y-3 p-4 transition hover:-translate-y-0.5 hover:border-border-strong hover:shadow-lift"
           >
             <div class="flex min-w-0 flex-1 items-center gap-3">

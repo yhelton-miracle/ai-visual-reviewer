@@ -325,6 +325,17 @@
       <span class="btn-primary ml-auto h-8 text-xs">{m.plan_ready_cta()}</span>
     </a>
   {/if}
+  {#if ['awaiting_review', 'completed'].includes(s.connection === 'open' ? s.status : data.run.status)}
+    <a
+      href="/runs/{data.run.id}/report"
+      class="card animate-slide-up mt-3 flex items-center gap-3 border-pass/30 bg-pass-soft/60 px-4 py-3 text-sm transition hover:shadow-glow"
+      data-testid="report-banner"
+    >
+      <Mascot size={32} mood="done" />
+      <span class="font-medium">{m.mood_done()}</span>
+      <span class="btn-primary ml-auto h-8 text-xs">{m.report_title()}</span>
+    </a>
+  {/if}
   {#if data.runError}
     <div class="mt-3 rounded-xl bg-fail-soft px-3 py-2 text-sm text-fail">{data.runError}</div>
   {/if}

@@ -115,12 +115,29 @@ export class RunController {
     if (this.logs.length > MAX_LOGS) this.logs.splice(0, this.logs.length - MAX_LOGS);
   }
 
+  /** Errors/warnings are persisted for the report (capped so a noisy page cannot flood the DB). */
+  private persistedLogs = 0;
+  private persistLog(type: 'log.console' | 'log.network', payload: Record<string, unknown>) {
+    if (this.persistedLogs >= 500) return;
+    this.persistedLogs++;
+    void this.recorder.appendEvent(type, { ...payload, scenarioId: this.currentScenarioId }).catch(() => {});
+  }
+
   consoleLog(level: string, text: string, url: string) {
+    if (level === 'error' || level === 'warning')
+      this.persistLog('log.console', { level, text: text.slice(0, 2000), url });
     this.log({ kind: 'console', ts: Date.now(), level, text, url });
     this.emit({ type: 'log.console', level, text, url });
   }
 
   networkLog(method: string, url: string, status: number | null, failure?: string) {
+    if (failure || (status !== null && status >= 400))
+      this.persistLog('log.network', {
+        method,
+        url: url.slice(0, 2000),
+        status,
+        ...(failure ? { failure } : {}),
+      });
     this.log({ kind: 'network', ts: Date.now(), method, url, status, ...(failure ? { failure } : {}) });
     this.emit({ type: 'log.network', method, url, status, ...(failure ? { failure } : {}) });
   }

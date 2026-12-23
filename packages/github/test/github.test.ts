@@ -1,4 +1,5 @@
 import { generateKeyPairSync, createHmac } from 'node:crypto';
+import { COMMENT_MARKER, escapeMd, renderRunSummary, upsertMarkerComment } from '../src/index.ts';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { http, HttpResponse } from 'msw';
 import { setupServer } from 'msw/node';
@@ -18,6 +19,7 @@ const { privateKey } = generateKeyPairSync('rsa', {
   publicKeyEncoding: { type: 'spki', format: 'pem' },
 });
 const calls: { method: string; path: string; body: unknown }[] = [];
+const comments: { id: number; body: string; html_url: string }[] = [{ id: 1, body: 'lgtm', html_url: 'x' }];
 const server = setupServer(
   http.post(`${API}/app/installations/:id/access_tokens`, () =>
     HttpResponse.json({ token: 'ghs_test', expires_at: new Date(Date.now() + 3600e3).toISOString() }),
@@ -29,6 +31,17 @@ const server = setupServer(
   http.patch(`${API}/repos/:o/:r/check-runs/:id`, async ({ request }) => {
     calls.push({ method: 'PATCH', path: new URL(request.url).pathname, body: await request.json() });
     return HttpResponse.json({ id: 77 });
+  }),
+  http.get(`${API}/repos/:o/:r/issues/:n/comments`, () => HttpResponse.json(comments)),
+  http.post(`${API}/repos/:o/:r/issues/:n/comments`, async ({ request }) => {
+    const body = ((await request.json()) as { body: string }).body;
+    comments.push({ id: 5, body, html_url: 'https://gh/c/5' });
+    calls.push({ method: 'POST', path: 'comment', body });
+    return HttpResponse.json({ id: 5, html_url: 'https://gh/c/5' });
+  }),
+  http.patch(`${API}/repos/:o/:r/issues/comments/:id`, async ({ request }) => {
+    calls.push({ method: 'PATCH', path: 'comment', body: await request.json() });
+    return HttpResponse.json({ id: 5, html_url: 'https://gh/c/5' });
   }),
   http.get(`${API}/repos/:o/:r/contents/:path`, ({ params }) =>
     params.path === '.ai-review.yml'
@@ -91,7 +104,7 @@ describe('GithubApp', () => {
     });
     expect(calls[1]).toMatchObject({
       method: 'PATCH',
-      body: { status: 'completed', conclusion: 'action_required' },
+      body: { status: 'completed', conclusion: 'neutral' },
     });
   });
 
@@ -104,5 +117,42 @@ describe('GithubApp', () => {
   it('maps every run status to a check state', () => {
     expect(checkStateFor('failed')).toMatchObject({ status: 'completed', conclusion: 'failure' });
     expect(checkStateFor('running').status).toBe('in_progress');
+  });
+});
+
+describe('PR summary', () => {
+  it('escapes user text and never pings', () => {
+    expect(escapeMd('a|b <script> @alice\nnext')).toBe('a\\|b \\<script\\> @\u200balice next');
+  });
+
+  it('renders a table with evidence links', () => {
+    const md = renderRunSummary({
+      heading: 'AI review',
+      reportUrl: 'https://d/runs/1/report',
+      scenarios: [{ id: 's1', featureTitle: 'Notes', title: 'Create | save', ai: 'fail', human: null }],
+    });
+    expect(md).toContain(
+      '| Notes | Create \\| save | ❌ fail | ⏳ | [evidence](https://d/runs/1/report#scenario-s1) |',
+    );
+  });
+
+  it('creates the marker comment once, then edits it', async () => {
+    const octo = await gh.installation(5);
+    const first = await upsertMarkerComment(octo, {
+      owner: 'acme',
+      repo: 'shop',
+      issueNumber: 7,
+      body: 'v1',
+    });
+    expect(first.created).toBe(true);
+    const second = await upsertMarkerComment(octo, {
+      owner: 'acme',
+      repo: 'shop',
+      issueNumber: 7,
+      body: 'v2',
+    });
+    expect(second.created).toBe(false);
+    expect(calls.filter((c) => c.path === 'comment').map((c) => c.method)).toEqual(['POST', 'PATCH']);
+    expect(String(calls[0]?.body)).toContain(COMMENT_MARKER);
   });
 });

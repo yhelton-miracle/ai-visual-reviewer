@@ -1,13 +1,12 @@
 // Worker process (§4): consumes plan_run and execute_run from pg-boss, one job at a time per process.
 import { createServer } from 'node:http';
 import pino from 'pino';
-import { createDb, startQueue } from '@air/db';
+import { createDb, startQueue, storageFromEnv } from '@air/db';
 import { GithubApp } from '@air/github';
 import { JOB_NAMES, loadEnv, RunJob, WorkerEnv } from '@air/shared';
 import { AnthropicLlmClient } from './llm/anthropic.ts';
 import { ScriptedLlmClient } from './llm/scripted.ts';
 import { runExecuteJob, runPlanJob, type JobDeps } from './jobs.ts';
-import { Storage } from './storage.ts';
 
 const env = loadEnv(WorkerEnv);
 const log = pino({ level: env.LOG_LEVEL, name: 'worker' });
@@ -21,14 +20,7 @@ if (env.LLM_SCRIPT) log.warn({ script: env.LLM_SCRIPT }, 'using a scripted LLM')
 const deps: JobDeps = {
   db: handle.db,
   gh: GithubApp.fromEnv(env),
-  storage: new Storage({
-    endpoint: env.S3_ENDPOINT,
-    publicEndpoint: env.S3_PUBLIC_ENDPOINT,
-    region: env.S3_REGION,
-    bucket: env.S3_BUCKET,
-    accessKey: env.S3_ACCESS_KEY,
-    secretKey: env.S3_SECRET_KEY,
-  }),
+  storage: storageFromEnv(env),
   llm,
   plannerModel: env.PLANNER_MODEL,
   executorModel: env.EXECUTOR_MODEL,
