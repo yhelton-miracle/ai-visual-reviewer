@@ -157,6 +157,12 @@ export const RunSummary = z.object({
   createdAt: z.string(),
   startedAt: z.string().nullable(),
   finishedAt: z.string().nullable(),
+  /** Phase 9: tenancy + list display. Optional so older payloads still parse. */
+  repoId: z.string().optional(),
+  workspaceId: z.string().nullable().optional(),
+  trigger: z.string().optional(),
+  prTitle: z.string().nullable().optional(),
+  createdBy: z.string().nullable().optional(),
 });
 export type RunSummary = z.infer<typeof RunSummary>;
 

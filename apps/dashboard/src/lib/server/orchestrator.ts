@@ -12,6 +12,7 @@ import {
   RunSnapshot,
   RunSummary,
   ScenarioView,
+  WorkspaceRole,
   type HumanVerdict,
   type ViewerRole,
 } from '@air/shared';
@@ -69,6 +70,7 @@ export const RepoSettings = z.object({
   fullName: z.string(),
   installed: z.boolean(),
   trusted: z.boolean(),
+  workspaceId: z.string().nullable().optional(),
   setupScript: z.string().nullable(),
   secrets: z.array(z.string()),
   expectedSecrets: z.array(z.string()),
@@ -84,7 +86,148 @@ const Live = z.object({ worker: z.boolean(), viewers: z.number(), hasSnapshot: z
 export const RunListItem = RunSummary.extend({ live: Live });
 export type RunListItem = z.infer<typeof RunListItem>;
 
+export const Workspace = z.object({
+  id: z.string(),
+  name: z.string(),
+  slug: z.string(),
+  personal: z.boolean(),
+  role: WorkspaceRole,
+});
+export type Workspace = z.infer<typeof Workspace>;
+export const PublicUser = z.object({
+  id: z.string(),
+  login: z.string(),
+  name: z.string().nullable(),
+  avatarUrl: z.string().nullable(),
+});
+export const Member = z.object({
+  userId: z.string(),
+  login: z.string(),
+  name: z.string().nullable(),
+  avatarUrl: z.string().nullable(),
+  role: WorkspaceRole,
+  joinedAt: z.string(),
+});
+export type Member = z.infer<typeof Member>;
+export const PendingInvite = z.object({
+  id: z.string(),
+  role: WorkspaceRole,
+  expiresAt: z.string(),
+  createdAt: z.string(),
+});
+export const AuditEvent = z.object({
+  id: z.number(),
+  actorLogin: z.string(),
+  action: z.string(),
+  target: z.string().nullable(),
+  detail: z.unknown(),
+  at: z.string(),
+});
+export type AuditEvent = z.infer<typeof AuditEvent>;
+export const RunPage = z.object({
+  items: z.array(RunSummary.extend({ live: Live.nullable() })),
+  nextCursor: z.string().nullable(),
+});
+export type RunPage = z.infer<typeof RunPage>;
+export const RunAccess = z.object({
+  legacy: z.object({ owner: z.string(), name: z.string() }).nullable(),
+  workspaceId: z.string().optional(),
+  workspaceRole: WorkspaceRole.nullable(),
+  role: z.enum(['viewer', 'reviewer']).nullable(),
+});
+
+/** Acting-user header for tenancy-aware internal routes. */
+const as = (uid: string, init: RequestInit = {}): RequestInit => ({
+  ...init,
+  headers: { ...init.headers, 'x-user-id': uid },
+});
+const ws = (id: string) => `/workspaces/${encodeURIComponent(id)}`;
+
+export const tenancy = {
+  me: (uid: string) =>
+    call(
+      '/me',
+      z.object({ user: PublicUser.extend({ email: z.string().nullable() }), workspaces: z.array(Workspace) }),
+      as(uid),
+    ),
+  createWorkspace: (uid: string, name: string) =>
+    call('/workspaces', Workspace, as(uid, json('POST', { name }))),
+  workspace: (uid: string, id: string) => call(ws(id), Workspace.extend({ createdAt: z.string() }), as(uid)),
+  renameWorkspace: (uid: string, id: string, name: string) =>
+    call(ws(id), z.object({ id: z.string(), name: z.string() }), as(uid, json('PATCH', { name }))),
+  deleteWorkspace: (uid: string, id: string) =>
+    call(ws(id), z.object({ ok: z.boolean() }), as(uid, { method: 'DELETE' })),
+  members: (uid: string, id: string) =>
+    call(
+      `${ws(id)}/members`,
+      z.object({ members: z.array(Member), invites: z.array(PendingInvite) }),
+      as(uid),
+    ),
+  setRole: (uid: string, id: string, userId: string, role: WorkspaceRole) =>
+    call(
+      `${ws(id)}/members/${encodeURIComponent(userId)}`,
+      z.object({ ok: z.boolean() }),
+      as(uid, json('PATCH', { role })),
+    ),
+  removeMember: (uid: string, id: string, userId: string) =>
+    call(
+      `${ws(id)}/members/${encodeURIComponent(userId)}`,
+      z.object({ ok: z.boolean() }),
+      as(uid, { method: 'DELETE' }),
+    ),
+  invite: (uid: string, id: string, role: 'admin' | 'member' | 'viewer') =>
+    call(
+      `${ws(id)}/invites`,
+      z.object({ token: z.string(), expiresAt: z.string() }),
+      as(uid, json('POST', { role })),
+    ),
+  revokeInvite: (uid: string, id: string, inviteId: string) =>
+    call(
+      `${ws(id)}/invites/${encodeURIComponent(inviteId)}`,
+      z.object({ ok: z.boolean() }),
+      as(uid, { method: 'DELETE' }),
+    ),
+  inviteInfo: (token: string) =>
+    call(
+      `/invites/${encodeURIComponent(token)}`,
+      z.object({
+        workspaceId: z.string(),
+        workspaceName: z.string(),
+        role: WorkspaceRole,
+        expiresAt: z.string(),
+      }),
+    ),
+  acceptInvite: (uid: string, token: string) =>
+    call(
+      `/invites/${encodeURIComponent(token)}/accept`,
+      z.object({ workspaceId: z.string() }),
+      as(uid, { method: 'POST' }),
+    ),
+  audit: (uid: string, id: string, before?: number) =>
+    call(
+      `${ws(id)}/audit${before ? `?before=${before}` : ''}`,
+      z.object({ events: z.array(AuditEvent) }),
+      as(uid),
+    ),
+  runAccess: (uid: string, runId: string) =>
+    call(`/access/runs/${encodeURIComponent(runId)}`, RunAccess, as(uid)),
+  runsPage: (uid: string, query: URLSearchParams) => call(`/runs/page?${query.toString()}`, RunPage, as(uid)),
+};
+
 export const orchestrator = {
+  upsertUser: (body: {
+    provider: string;
+    providerAccountId: string;
+    login: string;
+    name?: string | null;
+    avatarUrl?: string | null;
+    email?: string | null;
+  }) =>
+    call(
+      '/users/upsert',
+      z.object({ user: PublicUser, created: z.boolean(), workspaces: z.array(Workspace) }),
+      json('POST', body),
+    ),
   listRuns: (status?: string) =>
     call(`/runs${status ? `?status=${encodeURIComponent(status)}` : ''}`, z.array(RunListItem)),
   getRun: (id: string) =>
@@ -170,7 +313,13 @@ export const orchestrator = {
     call(
       '/repos',
       z.array(
-        z.object({ id: z.string(), fullName: z.string(), installed: z.boolean(), trusted: z.boolean() }),
+        z.object({
+          id: z.string(),
+          fullName: z.string(),
+          installed: z.boolean(),
+          trusted: z.boolean(),
+          workspaceId: z.string().nullable().optional(),
+        }),
       ),
     ),
   repoSettings: (repoId: string) => call(`/repos/${encodeURIComponent(repoId)}`, RepoSettings),

@@ -32,17 +32,65 @@ export type GeneratedSpecRow = typeof s.generatedSpecs.$inferSelect;
 // ---------------- repos ----------------
 export async function upsertRepo(
   db: Db,
-  r: { owner: string; name: string; installationId?: number | null },
+  r: {
+    owner: string;
+    name: string;
+    installationId?: number | null;
+    provider?: 'github' | 'bitbucket';
+    workspaceId?: string | null;
+    defaultBranch?: string | null;
+    private?: boolean;
+    addedBy?: string | null;
+  },
 ): Promise<RepoRow> {
+  const set: Partial<typeof s.repos.$inferInsert> = { owner: r.owner };
+  if (r.installationId != null) set.installationId = r.installationId;
+  if (r.defaultBranch) set.defaultBranch = r.defaultBranch;
+  if (r.private != null) set.private = r.private;
   const [row] = await db
     .insert(s.repos)
-    .values({ owner: r.owner, name: r.name, installationId: r.installationId ?? null })
-    .onConflictDoUpdate({
-      target: [s.repos.owner, s.repos.name],
-      set: r.installationId != null ? { installationId: r.installationId } : { owner: r.owner },
+    .values({
+      owner: r.owner,
+      name: r.name,
+      installationId: r.installationId ?? null,
+      provider: r.provider ?? 'github',
+      workspaceId: r.workspaceId ?? null,
+      defaultBranch: r.defaultBranch ?? null,
+      private: r.private ?? false,
+      addedBy: r.addedBy ?? null,
     })
+    .onConflictDoUpdate({ target: [s.repos.provider, s.repos.owner, s.repos.name], set })
     .returning();
   return row!;
+}
+
+export async function findRepo(db: Db, provider: 'github' | 'bitbucket', owner: string, name: string) {
+  return db.query.repos.findFirst({
+    where: and(eq(s.repos.provider, provider), eq(s.repos.owner, owner), eq(s.repos.name, name)),
+  });
+}
+
+/** Repos of a workspace, alphabetical. */
+export async function listWorkspaceRepos(db: Db, workspaceId: string): Promise<RepoRow[]> {
+  return db
+    .select()
+    .from(s.repos)
+    .where(eq(s.repos.workspaceId, workspaceId))
+    .orderBy(asc(s.repos.owner), asc(s.repos.name));
+}
+
+/** Claims a legacy (workspace-less) repo for a workspace. Never moves a repo between workspaces. */
+export async function claimRepo(db: Db, repoId: string, workspaceId: string, addedBy: string) {
+  const [row] = await db
+    .update(s.repos)
+    .set({ workspaceId, addedBy })
+    .where(and(eq(s.repos.id, repoId), sql`${s.repos.workspaceId} is null`))
+    .returning();
+  return row;
+}
+
+export async function deleteRepo(db: Db, repoId: string) {
+  await db.delete(s.repos).where(eq(s.repos.id, repoId));
 }
 
 export async function listRepos(db: Db): Promise<RepoRow[]> {
@@ -67,6 +115,7 @@ export async function createRun(
     config: AiReviewConfig;
     status?: RunStatus;
     meta?: s.RunMeta;
+    createdBy?: string | null;
   },
 ): Promise<RunRow> {
   const [row] = await db
@@ -82,6 +131,7 @@ export async function createRun(
       config: r.config,
       status: r.status ?? 'pending_preview',
       meta: r.meta ?? {},
+      createdBy: r.createdBy ?? null,
     })
     .returning();
   return row!;

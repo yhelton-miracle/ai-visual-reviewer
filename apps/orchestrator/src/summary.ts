@@ -14,5 +14,10 @@ export function toRunSummary(run: RunRow, repo: RepoRow): RunSummary {
     createdAt: run.createdAt.toISOString(),
     startedAt: run.startedAt?.toISOString() ?? null,
     finishedAt: run.finishedAt?.toISOString() ?? null,
+    repoId: repo.id,
+    workspaceId: repo.workspaceId,
+    trigger: run.trigger,
+    prTitle: run.meta.prTitle ?? null,
+    createdBy: run.createdBy,
   };
 }

@@ -90,6 +90,7 @@ export function settingsRoutes(
       fullName: `${r.owner}/${r.name}`,
       installed: !!r.installationId,
       trusted: r.trusted,
+      workspaceId: r.workspaceId,
     })),
   );
 
@@ -105,6 +106,7 @@ export function settingsRoutes(
       fullName: `${repo.owner}/${repo.name}`,
       installed: !!repo.installationId,
       trusted: repo.trusted,
+      workspaceId: repo.workspaceId,
       setupScript: cfg.auth.setupScript ?? null,
       // Names only: values are write-only and never leave the orchestrator/worker (§5.25).
       secrets: await listRepoSecretNames(d.db, repo.id),

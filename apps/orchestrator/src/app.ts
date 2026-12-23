@@ -27,6 +27,7 @@ import type { Integrations } from './review/integrations.ts';
 import { reviewRoutes } from './review/routes.ts';
 import { settingsRoutes } from './review/settings.ts';
 import { specsRoutes } from './specs/routes.ts';
+import { tenancyRoutes } from './tenancy/routes.ts';
 
 export interface AppDeps {
   env: Pick<
@@ -245,6 +246,7 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; h
         log: app.log,
       });
       specsRoutes(internal, { db, queue: deps.queue ?? null });
+      tenancyRoutes(internal, { db, liveStats: (id) => hub.stats(id) });
     },
     { prefix: '/internal' },
   );

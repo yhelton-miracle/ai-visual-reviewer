@@ -780,6 +780,119 @@ test('invoice-draft-save: Save an invoice as draft', async ({ page }) => {
 
 ---
 
+### Phase 9: Self-serve, multi-tenant production
+
+Goal: anyone can sign in, connect a repository and their own credentials, and start testing without an
+operator. Phases 1–8 assumed one trusted team with operator-managed secrets. This phase makes the system
+safe and usable as a public service. Ship it as slices 9.1–9.7, one commit each, with the usual gate.
+
+#### 9.1 Identity and workspaces
+- Tables:
+  - `users` (id, auth provider, provider account id, login, name, avatar, email (private, never sent to
+    third parties), created/last seen);
+  - `workspaces` (id, name, slug, `personal` flag, created by);
+  - `workspace_members` (workspace, user, role ∈ `owner | admin | member | viewer`);
+  - `workspace_invites` (token hash, role, expiry, created by).
+  - `repos.workspace_id` (nullable for legacy GitHub-App repos).
+- On first sign-in, the dashboard upserts the user and creates a **personal workspace**.
+- A workspace switcher sits in the header. Members are invited by link (single use, 7-day expiry).
+- Access rules:
+  - `viewer` watches;
+  - `member` creates runs, controls them, reviews and submits;
+  - `admin` also manages repos, connections, secrets, trust and members;
+  - `owner` can also delete the workspace.
+  - Legacy repos without a workspace keep GitHub-permission access (Phase 4 rules).
+- Sign-in providers: GitHub (existing) and Google (optional, env-gated). Dev login stays local-only.
+
+#### 9.2 Connections (bring your own credentials)
+- Table `connections` (id, workspace, optional repo for per-repo overrides, kind, label, encrypted secret
+  (AES-256-GCM), non-secret `meta` (account name, team, scopes, default model), method ∈ `token | oauth`,
+  created by, last verified/error).
+- Kinds:
+  - `anthropic`, `openai`, `gemini`, `openrouter` (AI);
+  - `github` (personal access token);
+  - `slack`, `clickup`.
+  - `bitbucket` is reserved: shown as "coming soon".
+- Resolution for a run: the repo override first, then the workspace default for that kind, then (only if
+  `PLATFORM_FALLBACK_CREDENTIALS=true`) the operator env tokens. Public deployments keep the fallback off,
+  so users pay for their own LLM usage.
+- Secret values are write-only. Every connection has **Test**, which calls the provider (models list, Slack
+  `auth.test`, ClickUp `/user`, GitHub `/user`) and stores the account label and error.
+- **OAuth connect** where providers offer it to third-party apps, each env-gated by the app's client
+  id/secret:
+  - Slack OAuth v2 ("Add to Slack", bot token);
+  - ClickUp OAuth;
+  - OpenRouter OAuth PKCE (the user authorizes and gets a key);
+  - GitHub App installation (links installations to the workspace).
+  - Anthropic, OpenAI and Google AI Studio do not offer third-party OAuth for API access, so those take
+    API keys.
+
+#### 9.3 Git providers and repositories
+- Interface `GitProvider` in `packages/git`:
+  - `listRepos`, `getRepo`, `listPullRequests`, `getPullRequest`, `listBranches`;
+  - `cloneAccess` (URL + token);
+  - `findPreviewUrl(sha)` (deployments);
+  - `postComment` / `upsertMarkerComment`;
+  - `openSpecsPullRequest`.
+  - Implement GitHub (App installation **or** PAT). Bitbucket implements the same interface later.
+- **Add repository** UI: search the repos visible to the workspace's GitHub connection or app installations,
+  or paste `https://github.com/owner/repo`. The repo joins the current workspace. One repo can belong to only
+  one workspace at a time, verified by the connection having at least read access.
+- Repo page: runs for this repo, open PRs with a **Test this PR** button, settings (config defaults, trust,
+  secrets, connection overrides, API tokens for CI).
+
+#### 9.4 Self-serve runs
+- **New run** wizard: repository → PR (open PRs) or branch (+ head sha) → preview URL (auto-detected from
+  GitHub deployments of the head sha, editable) → options (guided or continuous, plan approval, AI
+  connection and model) → **Start testing**. `POST /internal/runs` creates a `manual` run and enqueues
+  `plan_run`.
+- Config precedence: the repo's `.ai-review.yml` at head (when readable), then the repo defaults set in the
+  UI, then the built-in defaults. Wizard options override review settings for that run only.
+- **Runs list**: server-side, workspace-scoped, keyset pagination (`created_at, id` cursor) with filters
+  (repo, status group, "mine", text search on branch/PR title), page size 25, URL-synced state.
+
+#### 9.5 Multiple AI providers
+- `LlmClient` stays the seam. Add an **OpenAI-compatible chat-completions adapter** that translates the
+  agent's request and response shapes (system, tool use and results, images, JSON-schema output, stop
+  reasons, usage) and drops Claude-only features (thinking, caching, context editing, fallbacks). It serves
+  OpenAI, Google Gemini (its OpenAI-compatible endpoint) and OpenRouter.
+- Claude keeps the official Anthropic SDK and all of its features.
+- Each job resolves credentials and models per run (connection default model, wizard override). Models
+  come from the provider's `/models` list, never hard-coded IDs for third-party providers.
+- Cost: known Claude prices from `MODEL_PRICES`. For other models, optional per-connection prices;
+  otherwise token limits (`limits.maxTokens`) are enforced instead of cost.
+
+#### 9.6 Public-production safety
+- **SSRF guard:** preview URLs and every navigation must resolve to public IPs (no loopback, private,
+  link-local, CGNAT or metadata ranges; DNS is resolved and re-checked by the browser route guard), unless
+  `ALLOW_PRIVATE_PREVIEW_URLS=true` (self-hosted/dev).
+- **Setup scripts** never run in the worker process. They run in a child process with a minimal env (only
+  the repo's secrets) and their own browser, returning `storageState` JSON. `ALLOW_SETUP_SCRIPTS=false`
+  disables them platform-wide.
+- **Quotas** per workspace: concurrent runs, runs per day, and generated-spec jobs per day (env defaults).
+  Refused with a clear 429 and shown in the UI.
+- **Audit log** (`audit_events`): connection, secret, trust, member and repo changes, with the actor.
+  Viewable by admins.
+- **Data lifecycle:** delete a repo (and its runs and artifacts); owners can delete a workspace; users can
+  delete their account.
+
+#### 9.7 Onboarding
+- A getting-started checklist on the home page: connect AI → add repository → start the first run →
+  invite your team. Empty states explain each step.
+- Docs: README "Use the hosted app" and "Operate a public instance" sections, SECURITY.md rows for 9.6.
+
+**Acceptance (Phase 9)**
+- A new user signs in, adds an AI key and a GitHub token in the UI, adds a repo, picks an open PR, and
+  watches a run start. No env changes are needed (tested E2E with mocked GitHub and a scripted LLM).
+- Users of one workspace cannot see or act on another workspace's repos, runs, connections or secrets
+  (integration tests on every internal route family).
+- Runs lists paginate correctly with filters (tests with > 2 pages).
+- The OpenAI-compatible adapter passes the planner and executor flows against mocked providers. The real
+  APIs are only exercised by the opt-in smoke script.
+- SSRF: private and metadata URLs are refused at run creation and at navigation (tests).
+
+---
+
 ## 6. Testing strategy (summary)
 
 | Layer | What | Tool |

@@ -1,19 +1,70 @@
 import { ORCHESTRATOR_URL } from '$app/env/private';
-import { orchestrator, type RunListItem } from '#lib/server/orchestrator.ts';
+import { orchestrator, tenancy, type RunPage } from '#lib/server/orchestrator.ts';
 import { repoRole } from '#lib/server/permissions.ts';
+import { workspaceContext } from '#lib/server/workspace.ts';
 import type { PageServerLoad } from './$types';
 
-export const load: PageServerLoad = async ({ locals, depends }) => {
+const PAGE_SIZE = 25;
+const GROUPS = ['active', 'review', 'done', 'failed'] as const;
+type Group = (typeof GROUPS)[number];
+
+export const load: PageServerLoad = async (event) => {
+  const { locals, depends, url } = event;
   depends('app:runs');
   const user = locals.user!;
-  let runs: RunListItem[];
-  try {
-    runs = await orchestrator.listRuns();
-  } catch {
-    return { runs: [] as RunListItem[], unreachable: ORCHESTRATOR_URL };
+  const sp = url.searchParams;
+  const scopeParam = sp.get('scope');
+  const group = (GROUPS as readonly string[]).includes(sp.get('group') ?? '')
+    ? (sp.get('group') as Group)
+    : null;
+  const filters = {
+    scope: (scopeParam === 'all' ? 'all' : 'workspace') as 'all' | 'workspace',
+    group,
+    repoId: sp.get('repo') ?? '',
+    mine: sp.get('mine') === '1',
+    q: (sp.get('q') ?? '').slice(0, 100),
+    cursor: sp.get('cursor') ?? '',
+    page: Math.max(1, Number(sp.get('p') ?? '1') || 1),
+  };
+  const empty = { items: [] as RunPage['items'], nextCursor: null as string | null };
+  if (!user.id)
+    return { page: empty, filters, repos: [], unreachable: ORCHESTRATOR_URL, pageSize: PAGE_SIZE };
+
+  const [ctx, allRepos] = await Promise.all([
+    workspaceContext(event),
+    orchestrator.listRepos().catch(() => null),
+  ]);
+  if (!allRepos)
+    return { page: empty, filters, repos: [], unreachable: ORCHESTRATOR_URL, pageSize: PAGE_SIZE };
+  const mine = new Set(ctx.workspaces.map((w) => w.id));
+  // No explicit scope: the current workspace when it has repositories, otherwise everything visible.
+  if (!scopeParam && !allRepos.some((r) => r.workspaceId === ctx.current?.id)) filters.scope = 'all';
+  const wsId = filters.scope === 'workspace' ? ctx.current?.id : undefined;
+
+  // Legacy repos (installed before workspaces): visible through GitHub permission, in the "all" scope.
+  const legacy: string[] = [];
+  if (!wsId) {
+    for (const r of allRepos.filter((x) => !x.workspaceId).slice(0, 50))
+      if (await repoRole(user, r.fullName, locals.accessToken)) legacy.push(r.fullName);
   }
-  const roles = new Map<string, Awaited<ReturnType<typeof repoRole>>>();
-  for (const repo of new Set(runs.map((r) => r.repo)))
-    roles.set(repo, await repoRole(user, repo, locals.accessToken));
-  return { runs: runs.filter((r) => roles.get(r.repo)), unreachable: null };
+  const repos = allRepos
+    .filter((r) =>
+      r.workspaceId ? (wsId ? r.workspaceId === wsId : mine.has(r.workspaceId)) : legacy.includes(r.fullName),
+    )
+    .map((r) => ({ id: r.id, fullName: r.fullName }));
+
+  const q = new URLSearchParams({ limit: String(PAGE_SIZE) });
+  if (wsId) q.set('workspaceId', wsId);
+  if (legacy.length) q.set('legacy', legacy.join(','));
+  if (filters.group) q.set('group', filters.group);
+  if (filters.repoId && repos.some((r) => r.id === filters.repoId)) q.set('repoId', filters.repoId);
+  if (filters.mine) q.set('mine', '1');
+  if (filters.q) q.set('q', filters.q);
+  if (filters.cursor) q.set('cursor', filters.cursor);
+  try {
+    const page = await tenancy.runsPage(user.id, q);
+    return { page, filters, repos, unreachable: null, pageSize: PAGE_SIZE };
+  } catch {
+    return { page: empty, filters, repos, unreachable: ORCHESTRATOR_URL, pageSize: PAGE_SIZE };
+  }
 };

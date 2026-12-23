@@ -13,6 +13,9 @@ export const variables = defineEnvVars({
   AUTH_SECRET: { schema: z.string().min(16) },
   GITHUB_CLIENT_ID: { schema: optional },
   GITHUB_CLIENT_SECRET: { schema: optional },
+  /** Optional Google sign-in (Phase 9.1). Google users get workspaces but no GitHub repo permissions. */
+  GOOGLE_CLIENT_ID: { schema: optional },
+  GOOGLE_CLIENT_SECRET: { schema: optional },
   GITHUB_API_BASE: { schema: z.string().url().default('https://api.github.com') },
   /** Local development only: sign in without GitHub as this login. Ignored in production builds. */
   DEV_LOGIN: { schema: optional },

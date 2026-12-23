@@ -9,7 +9,16 @@ const handleAuth: Handle = async ({ event, resolve }) => {
     return handleAuthRequest(event.request);
   }
   const user = await readSession(event.request);
-  event.locals.user = user ? { login: user.login, name: user.name, image: user.image, dev: user.dev } : null;
+  event.locals.user = user
+    ? {
+        id: user.id,
+        provider: user.provider,
+        login: user.login,
+        name: user.name,
+        image: user.image,
+        dev: user.dev,
+      }
+    : null;
   event.locals.accessToken = user?.accessToken;
   event.locals.csrfToken = null;
   // Pages need a CSRF token for the sign-in / sign-out forms.
@@ -35,7 +44,7 @@ const handleParaglide: Handle = ({ event, resolve }) =>
     });
   });
 
-const PUBLIC = [/^\/login/, /^\/favicon/, /^\/health$/];
+const PUBLIC = [/^\/login/, /^\/favicon/, /^\/health$/, /^\/invite\//];
 
 const handleGuard: Handle = async ({ event, resolve }) => {
   if (!event.locals.user && !PUBLIC.some((r) => r.test(event.url.pathname))) {

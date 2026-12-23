@@ -34,6 +34,9 @@ import {
   Severity,
   type AiVerdict,
   type ChecklistItem,
+  ConnectionKind,
+  GitProviderKind,
+  WorkspaceRole,
 } from '@air/shared';
 
 const bytea = customType<{ data: Buffer; driverData: Buffer }>({ dataType: () => 'bytea' });
@@ -57,13 +60,86 @@ export const feedbackSource = pgEnum('feedback_source', opts(FeedbackSource));
 export const feedbackState = pgEnum('feedback_state', opts(FeedbackState));
 export const deliveryTarget = pgEnum('delivery_target', opts(DeliveryTarget));
 export const deliveryStatus = pgEnum('delivery_status', opts(DeliveryStatus));
+export const workspaceRole = pgEnum('workspace_role', opts(WorkspaceRole));
+export const gitProvider = pgEnum('git_provider', opts(GitProviderKind));
+export const connectionKind = pgEnum('connection_kind', opts(ConnectionKind));
+
+// ---------------- Phase 9: identity, workspaces, connections ----------------
+export const users = pgTable(
+  'users',
+  {
+    id: id(),
+    /** Auth provider (`github`, `google`, `dev`) + its stable account id. */
+    provider: text('provider').notNull(),
+    providerAccountId: text('provider_account_id').notNull(),
+    login: text('login').notNull(),
+    name: text('name'),
+    avatarUrl: text('avatar_url'),
+    /** Private: shown to the user only, never sent to third parties. */
+    email: text('email'),
+    createdAt: ts('created_at').notNull().defaultNow(),
+    lastSeenAt: ts('last_seen_at').notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('users_provider_account').on(t.provider, t.providerAccountId)],
+);
+
+export const workspaces = pgTable(
+  'workspaces',
+  {
+    id: id(),
+    name: text('name').notNull(),
+    slug: text('slug').notNull(),
+    personal: boolean('personal').notNull().default(false),
+    createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: ts('created_at').notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('workspaces_slug').on(t.slug)],
+);
+
+export const workspaceMembers = pgTable(
+  'workspace_members',
+  {
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    role: workspaceRole('role').notNull().default('member'),
+    createdAt: ts('created_at').notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('workspace_members_pk').on(t.workspaceId, t.userId),
+    index('workspace_members_user').on(t.userId),
+  ],
+);
+
+export const workspaceInvites = pgTable('workspace_invites', {
+  id: id(),
+  workspaceId: uuid('workspace_id')
+    .notNull()
+    .references(() => workspaces.id, { onDelete: 'cascade' }),
+  tokenHash: text('token_hash').notNull().unique(),
+  role: workspaceRole('role').notNull().default('member'),
+  createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
+  expiresAt: ts('expires_at').notNull(),
+  usedAt: ts('used_at'),
+  usedBy: uuid('used_by').references(() => users.id, { onDelete: 'set null' }),
+  createdAt: ts('created_at').notNull().defaultNow(),
+});
 
 export const repos = pgTable(
   'repos',
   {
     id: id(),
+    /** Phase 9: owning workspace (null = legacy GitHub-App repo, access by GitHub permission). */
+    workspaceId: uuid('workspace_id').references(() => workspaces.id, { onDelete: 'cascade' }),
+    provider: gitProvider('provider').notNull().default('github'),
     owner: text('owner').notNull(),
     name: text('name').notNull(),
+    defaultBranch: text('default_branch'),
+    private: boolean('private'),
+    addedBy: uuid('added_by').references(() => users.id, { onDelete: 'set null' }),
     installationId: bigint('installation_id', { mode: 'number' }),
     /** Repos marked trusted may run `auth.setupScript` (§5.25). */
     trusted: boolean('trusted').notNull().default(false),
@@ -71,7 +147,10 @@ export const repos = pgTable(
     defaultConfig: jsonb('default_config'),
     createdAt: ts('created_at').notNull().defaultNow(),
   },
-  (t) => [uniqueIndex('repos_owner_name').on(t.owner, t.name)],
+  (t) => [
+    uniqueIndex('repos_owner_name').on(t.provider, t.owner, t.name),
+    index('repos_workspace').on(t.workspaceId),
+  ],
 );
 
 export const repoSecrets = pgTable(
@@ -86,6 +165,56 @@ export const repoSecrets = pgTable(
     createdAt: ts('created_at').notNull().defaultNow(),
   },
   (t) => [uniqueIndex('repo_secrets_repo_name').on(t.repoId, t.name)],
+);
+
+/**
+ * Bring-your-own credentials (Phase 9.2): workspace defaults, optionally overridden per repo. The secret is
+ * AES-256-GCM encrypted and write-only; `meta` holds non-secret facts (account label, default model…).
+ */
+export const connections = pgTable(
+  'connections',
+  {
+    id: id(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    repoId: uuid('repo_id').references(() => repos.id, { onDelete: 'cascade' }),
+    kind: connectionKind('kind').notNull(),
+    label: text('label').notNull().default(''),
+    method: text('method').notNull().default('token'),
+    secretEncrypted: bytea('secret_encrypted').notNull(),
+    meta: jsonb('meta').$type<Record<string, unknown>>().notNull().default({}),
+    createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
+    verifiedAt: ts('verified_at'),
+    lastError: text('last_error'),
+    createdAt: ts('created_at').notNull().defaultNow(),
+    updatedAt: ts('updated_at').notNull().defaultNow(),
+  },
+  (t) => [
+    index('connections_workspace').on(t.workspaceId),
+    // one default per kind per scope (workspace-wide, or one repo)
+    uniqueIndex('connections_scope_kind').on(
+      t.workspaceId,
+      t.kind,
+      sql`coalesce(${t.repoId}, '00000000-0000-0000-0000-000000000000'::uuid)`,
+    ),
+  ],
+);
+
+/** Who changed what (Phase 9.6): connections, secrets, trust, members, repos. */
+export const auditEvents = pgTable(
+  'audit_events',
+  {
+    id: bigserial('id', { mode: 'number' }).primaryKey(),
+    workspaceId: uuid('workspace_id').references(() => workspaces.id, { onDelete: 'cascade' }),
+    actorId: uuid('actor_id').references(() => users.id, { onDelete: 'set null' }),
+    actorLogin: text('actor_login').notNull(),
+    action: text('action').notNull(),
+    target: text('target'),
+    detail: jsonb('detail').$type<Record<string, unknown>>().notNull().default({}),
+    at: ts('at').notNull().defaultNow(),
+  },
+  (t) => [index('audit_workspace_at').on(t.workspaceId, t.at)],
 );
 
 /** Repo-scoped API tokens for `POST /api/runs` (stored as SHA-256 hashes). */
@@ -139,6 +268,8 @@ export const runs = pgTable(
     status: runStatus('status').notNull().default('pending_preview'),
     checkRunId: bigint('check_run_id', { mode: 'number' }),
     trigger: runTrigger('trigger').notNull(),
+    /** Phase 9: who started a manual run (null for webhook/API runs). */
+    createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
     config: jsonb('config').notNull(),
     meta: jsonb('meta').$type<RunMeta>().notNull().default({}),
     startedAt: ts('started_at'),
@@ -150,7 +281,11 @@ export const runs = pgTable(
     error: text('error'),
     createdAt: ts('created_at').notNull().defaultNow(),
   },
-  (t) => [index('runs_repo_branch').on(t.repoId, t.branch), index('runs_created').on(t.createdAt)],
+  (t) => [
+    index('runs_repo_branch').on(t.repoId, t.branch),
+    index('runs_created').on(t.createdAt, t.id),
+    index('runs_repo_created').on(t.repoId, t.createdAt),
+  ],
 );
 
 export const plans = pgTable(

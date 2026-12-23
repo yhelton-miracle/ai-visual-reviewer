@@ -324,3 +324,44 @@ Non-obvious choices made while implementing `IMPLEMENTATION_PLAN.md`, newest las
 - **CI** reuses the dev `docker-compose.yml` for Postgres and S3. The dashboard E2E relies on
   `playwright.config.ts` `webServer` entries, and an image-build matrix keeps the Dockerfiles honest. No job
   has an `ANTHROPIC_API_KEY`.
+
+## Phase 9 — Self-serve, multi-tenant production
+
+### 9.1 Identity and workspaces
+- **The orchestrator owns users.** The dashboard keeps stateless Auth.js JWT sessions. On sign-in it calls
+  `POST /internal/users/upsert` (keyed by provider + provider account id, never by login or email) and stores
+  the returned `uid` in the JWT. Sessions minted before Phase 9 have no `uid`, so it is resolved lazily (and
+  cached for 10 minutes) from `token.sub`. Tenancy routes receive the acting user in an `x-user-id` header.
+  That header is trusted only because `/internal` sits behind the shared internal secret.
+- **Every user gets a personal workspace** on first sign-in, created in the same transaction. A personal
+  workspace cannot be left or deleted on its own; it goes away with the account (9.6).
+- **Roles:** `viewer < member < admin < owner`. A run's viewer role is derived from the workspace role:
+  `member+` → `reviewer`, `viewer` → `viewer`.
+  - Only owners grant or revoke ownership.
+  - The last owner cannot be demoted or removed (409).
+  - An admin cannot remove an owner.
+- **Invites are links, not emails.** Sending email would need an SMTP provider and would leak addresses.
+  - The token (`inv_` + 24 random bytes) is shown once; only its SHA-256 is stored.
+  - Links are single-use (an atomic `update … where used_at is null and expires_at > now()`), expire after
+    7 days, and cannot grant `owner`.
+  - Accepting never downgrades an existing member.
+- **Privacy:** member lists return login, name and avatar only. Emails are stored for the account owner (`/me`)
+  and never shown to other members.
+- **One repo belongs to one workspace:** the unique key is (provider, owner, name). The first claim wins, and
+  claiming (9.3) requires proven admin/push access on the git host, so nobody can squat a repo they don't
+  control. Other teams join through an invite. Repos with `workspace_id = null` are *legacy* (from a GitHub App
+  installation before Phase 9). They keep the old rule: access follows the viewer's live GitHub permission.
+  The runs list includes them only in the "All workspaces" scope.
+- **Keyset pagination for runs** orders by `(created_at desc, id desc)` with an opaque base64url cursor. Offset
+  paging drifts while runs are being created every few seconds, and the list polls every 4 s.
+  - Scope, status group, repo, "started by me" and search are all server-side and URL-synced.
+  - Filter changes replace the history entry, while paging pushes one, so "Back" walks pages.
+  - The search escapes `%`, `_` and `\` before `ILIKE`.
+  - When the URL names no scope, the list shows the current workspace if it has repositories, otherwise
+    everything the user can see.
+- **Audit log** (`audit_events`, bigserial) records workspace, member and invite changes now. Later slices add
+  connection, repo and run events. Admins and owners can read it.
+- **Google sign-in** is env-gated (`GOOGLE_CLIENT_ID`/`SECRET`). A Google identity is a separate user (no
+  account linking yet) and carries no GitHub token, so it sees workspace repos only.
+- **Svelte actions are deprecated** in this Svelte version, so `enhance` is wrapped as an attachment
+  (`{@attach enhanced()}` in `#lib/ui/enhance.ts`).

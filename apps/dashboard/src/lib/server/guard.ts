@@ -1,6 +1,6 @@
 import { error, type RequestEvent } from '@sveltejs/kit';
 import type { ViewerRole } from '@air/shared';
-import { orchestrator, OrchestratorError } from './orchestrator.ts';
+import { orchestrator, OrchestratorError, tenancy } from './orchestrator.ts';
 import { repoRole } from './permissions.ts';
 
 /**
@@ -18,7 +18,10 @@ export async function runAccess(event: RequestEvent, id: string, need: ViewerRol
   if (!user) error(401, 'unauthorized');
   try {
     const { run, meta, review, error: runError } = await orchestrator.getRun(id);
-    const role = await repoRole(user, run.repo, event.locals.accessToken);
+    // Workspace repos: the workspace role decides. Legacy repos (no workspace): GitHub permission.
+    const access = user.id ? await tenancy.runAccess(user.id, id).catch(() => null) : null;
+    const role =
+      access && !access.legacy ? access.role : await repoRole(user, run.repo, event.locals.accessToken);
     if (!role || (need === 'reviewer' && role !== 'reviewer'))
       error(403, 'You do not have access to this run.');
     return { run, meta, review: review ?? {}, runError, role, user };

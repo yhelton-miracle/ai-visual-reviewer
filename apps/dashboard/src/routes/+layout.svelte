@@ -8,6 +8,7 @@
   import LocaleSwitch from '#lib/components/LocaleSwitch.svelte';
   import ThemeToggle from '#lib/components/ThemeToggle.svelte';
   import CommandPalette from '#lib/components/CommandPalette.svelte';
+  import WorkspaceSwitcher from '#lib/components/workspace/WorkspaceSwitcher.svelte';
   import { commands } from '#lib/ui/commands.svelte.ts';
   import { theme } from '#lib/ui/theme.svelte.ts';
   import { goto } from '$app/navigation';
@@ -55,7 +56,8 @@
           <Mascot size={30} mood="idle" label={m.app_name()} />
           <span class="hidden sm:inline">AI <span class="gradient-text">Visual Reviewer</span></span>
         </a>
-        <nav class="ml-4 flex items-center gap-1">
+        <WorkspaceSwitcher workspaces={data.workspaces} current={data.currentWorkspace} />
+        <nav class="ml-2 flex items-center gap-1">
           <a href="/" class={['btn-ghost h-8 px-3', { 'bg-surface-3 text-text': page.url.pathname === '/' }]}>
             {m.nav_runs()}
           </a>

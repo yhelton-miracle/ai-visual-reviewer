@@ -101,6 +101,37 @@ export const JOB_NAMES = {
 export const ViewerRole = z.enum(['viewer', 'reviewer']);
 export type ViewerRole = z.infer<typeof ViewerRole>;
 
+/** Phase 9 tenancy: viewers watch; members run and review; admins manage; owners also delete. */
+export const WorkspaceRole = z.enum(['owner', 'admin', 'member', 'viewer']);
+export type WorkspaceRole = z.infer<typeof WorkspaceRole>;
+const RANK: Record<WorkspaceRole, number> = { viewer: 0, member: 1, admin: 2, owner: 3 };
+export const roleAtLeast = (r: WorkspaceRole | null | undefined, need: WorkspaceRole) =>
+  !!r && RANK[r] >= RANK[need];
+/** The run-level permission a workspace role grants. */
+export const viewerRoleFor = (r: WorkspaceRole): ViewerRole =>
+  roleAtLeast(r, 'member') ? 'reviewer' : 'viewer';
+
+/** Git hosting providers (Bitbucket is reserved: same interface, not implemented yet). */
+export const GitProviderKind = z.enum(['github', 'bitbucket']);
+export type GitProviderKind = z.infer<typeof GitProviderKind>;
+
+/** Credentials a workspace (or one repo) can bring (Phase 9.2). */
+export const AiProviderKind = z.enum(['anthropic', 'openai', 'gemini', 'openrouter']);
+export type AiProviderKind = z.infer<typeof AiProviderKind>;
+export const ConnectionKind = z.enum([
+  'anthropic',
+  'openai',
+  'gemini',
+  'openrouter',
+  'github',
+  'bitbucket',
+  'slack',
+  'clickup',
+]);
+export type ConnectionKind = z.infer<typeof ConnectionKind>;
+export const isAiKind = (k: ConnectionKind): k is AiProviderKind =>
+  (AiProviderKind.options as string[]).includes(k);
+
 /** Job payloads (pg-boss). */
 export const RunJob = z.object({ runId: z.uuid() });
 export type RunJob = z.infer<typeof RunJob>;
