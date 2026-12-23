@@ -45,7 +45,7 @@ export interface ConnectionInput {
   repoId?: string | null;
   kind: ConnectionKind;
   label?: string;
-  method?: 'token' | 'oauth';
+  method?: 'token' | 'oauth' | 'local';
   secret: string;
   meta?: Record<string, unknown>;
   createdBy?: string | null;
@@ -61,7 +61,7 @@ const scope = (workspaceId: string, kind: ConnectionKind, repoId: string | null 
 /** One connection per (workspace, kind, repo-or-workspace-wide). Re-saving replaces the secret. */
 export async function upsertConnection(db: Db, keyHex: string, c: ConnectionInput): Promise<ConnectionRow> {
   const blob = encryptSecret(c.secret, keyHex);
-  const meta = { ...(c.meta ?? {}), hint: secretHint(c.secret) };
+  const meta = { ...(c.meta ?? {}), hint: c.method === 'local' ? 'local' : secretHint(c.secret) };
   return db.transaction(async (tx) => {
     const [cur] = await tx
       .select()

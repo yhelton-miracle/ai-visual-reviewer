@@ -1,5 +1,6 @@
 // Phase 9.2: "Test" for a connection. Calls a cheap read-only endpoint; never sends the secret anywhere else.
 import { AI_PROVIDERS, type ConnectionKind } from '@air/shared';
+import { checkLocalCli } from './local-cli.ts';
 import { requestJson } from '../review/http.ts';
 
 export interface CheckResult {
@@ -124,6 +125,10 @@ export async function checkConnection(
       }
       case 'bitbucket':
         return { ok: false, detail: 'Bitbucket support is coming soon.' };
+      case 'claude_cli':
+      case 'codex_cli':
+      case 'gh_cli':
+        return await checkLocalCli(kind);
     }
   } catch (e) {
     return { ok: false, detail: msg(e) };

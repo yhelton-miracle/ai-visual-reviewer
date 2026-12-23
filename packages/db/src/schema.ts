@@ -250,6 +250,11 @@ export interface RunMeta {
   /** Phase 9.5: which provider/model planned the run (`env` = the operator key). */
   aiProvider?: string;
   plannerModel?: string;
+  /**
+   * Phase 9.8: never write to GitHub for this run (no commit status / check run, no summary comment, no
+   * review delivery). For trying the reviewer on old or closed PRs without notifying anyone.
+   */
+  quiet?: boolean;
   /** Files whose diffs were cut to fit the planner's budget. */
   truncatedFiles?: string[];
   /** Phase 7 "Generate regression specs" progress. */

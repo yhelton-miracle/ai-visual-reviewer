@@ -302,3 +302,4 @@ export { publishRunSummary } from './publish.ts';
 export { hasPlaywrightConfig, openSpecsPullRequest, PLAYWRIGHT_CONFIG_SUGGESTION } from './specs.ts';
 export type { SpecFile, SpecsPrInput } from './specs.ts';
 export * from './provider.ts';
+export * from './gh-cli.ts';

@@ -174,6 +174,7 @@ export async function openStatus(
   repo: RepoRow,
   warnings: string[] = [],
 ) {
+  if (run.meta.quiet) return;
   const access = await accessFor(d, repo).catch(() => null);
   if (!access) return;
   try {
@@ -276,7 +277,7 @@ export async function syncCheck(
   const { getRun, getRepo } = await import('@air/db');
   const run = await getRun(d.db, runId);
   const repo = run && (await getRepo(d.db, run.repoId));
-  if (!run || !repo) return;
+  if (!run || !repo || run.meta.quiet) return;
   try {
     const access = await accessFor(d, repo);
     // App runs without a check run (e.g. created before install) are left alone.

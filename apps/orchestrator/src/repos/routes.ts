@@ -23,6 +23,7 @@ import {
   branchHead,
   detectPreviewUrl,
   getPull,
+  ghCliToken,
   getRepoInfo,
   listBranches,
   listOpenPulls,
@@ -46,6 +47,8 @@ export interface RepoRouteDeps {
   triggers: TriggerDeps;
   /** Extra preview-URL check (Phase 9.6 SSRF guard); returns an error message or null. */
   checkPreviewUrl?: (url: string) => Promise<string | null>;
+  /** Phase 9.8: CLI-account connections allowed (gh_cli as the workspace GitHub token, CLI AI providers). */
+  allowLocalCli?: boolean;
 }
 
 const Ws = z.object({ workspaceId: z.uuid() });
@@ -57,10 +60,11 @@ export function repoRoutes(internal: FastifyInstance, d: RepoRouteDeps) {
 
   async function workspacePat(workspaceId: string): Promise<string | null> {
     if (!d.secretsKey) return null;
-    return (
-      (await resolveCredential(db, d.secretsKey, { workspaceId, repoId: null, kind: 'github' }))?.secret ??
-      null
-    );
+    const pat = await resolveCredential(db, d.secretsKey, { workspaceId, repoId: null, kind: 'github' });
+    if (pat) return pat.secret;
+    if (!d.allowLocalCli) return null;
+    const local = await resolveCredential(db, d.secretsKey, { workspaceId, repoId: null, kind: 'gh_cli' });
+    return local ? ghCliToken().catch(() => null) : null;
   }
 
   async function repoView(r: RepoRow) {
@@ -244,6 +248,8 @@ export function repoRoutes(internal: FastifyInstance, d: RepoRouteDeps) {
       prNumber: z.number().int().positive().optional(),
       branch: z.string().min(1).max(250).optional(),
       previewUrl: z.url().max(2000).optional(),
+      /** Phase 9.8: false = never write to GitHub for this run (old or closed PRs, dry runs). */
+      report: z.boolean().optional(),
     })
     .refine((v) => !!v.prNumber !== !!v.branch, 'Pick a pull request or a branch');
 
@@ -265,6 +271,7 @@ export function repoRoutes(internal: FastifyInstance, d: RepoRouteDeps) {
       title: string;
       body: string;
       baseSha: string | null;
+      prState: 'open' | 'closed' | 'merged' | null;
     };
     try {
       if (t.prNumber) {
@@ -276,10 +283,19 @@ export function repoRoutes(internal: FastifyInstance, d: RepoRouteDeps) {
           title: pr.title,
           body: pr.body,
           baseSha: pr.baseSha,
+          prState: pr.state,
         };
       } else {
         const sha = await branchHead(access.octo, repo.owner, repo.name, t.branch!);
-        target = { branch: t.branch!, headSha: sha, prNumber: null, title: '', body: '', baseSha: null };
+        target = {
+          branch: t.branch!,
+          headSha: sha,
+          prNumber: null,
+          title: '',
+          body: '',
+          baseSha: null,
+          prState: null,
+        };
       }
     } catch {
       throw new TenancyError(
@@ -312,7 +328,7 @@ export function repoRoutes(internal: FastifyInstance, d: RepoRouteDeps) {
         previewUrl: t.previewUrl ?? detected?.url ?? null,
         previewSource: t.previewUrl ? 'manual' : (detected?.source ?? null),
         warnings,
-        ai: aiView(ai, d.platformFallback),
+        ai: aiView(ai, d.platformFallback, !!d.allowLocalCli),
         access: access.via,
       },
     };
@@ -338,7 +354,9 @@ export function repoRoutes(internal: FastifyInstance, d: RepoRouteDeps) {
           error:
             pf.view.ai.problem === 'no_models'
               ? 'Pick a planner and executor model for the AI connection (workspace settings → Connections).'
-              : 'Connect an AI provider in workspace settings → Connections first.',
+              : pf.view.ai.problem === 'local_disabled'
+                ? 'This workspace uses a local CLI account, which this server does not allow (ALLOW_LOCAL_CLI_PROVIDERS).'
+                : 'Connect an AI provider in workspace settings → Connections first.',
           code: pf.view.ai.problem ?? 'no_ai',
         });
       const previewUrl = pf.view.previewUrl;
@@ -365,6 +383,7 @@ export function repoRoutes(internal: FastifyInstance, d: RepoRouteDeps) {
         createdBy: u.id,
         meta: {
           ...(target.prNumber ? { prTitle: target.title, prBody: target.body } : {}),
+          ...(b.data.report === false ? { quiet: true } : {}),
           warnings: pf.view.warnings,
           baseBranch: config.app.baseBranch,
           clickupTaskIds: extractTaskIds(
@@ -394,6 +413,7 @@ export function repoRoutes(internal: FastifyInstance, d: RepoRouteDeps) {
 function aiView(
   ai: { kind: string; source: string; meta: Record<string, unknown> } | null,
   platformFallback: boolean,
+  allowLocalCli: boolean,
 ) {
   if (!ai)
     return {
@@ -404,6 +424,20 @@ function aiView(
       problem: platformFallback ? null : 'no_ai',
     };
   const info = AI_PROVIDERS[ai.kind as AiProviderKind];
+  if (info?.local) {
+    // CLI accounts: no model is required (the CLI's own default is used), but the server must allow them.
+    const model =
+      typeof ai.meta.executorModel === 'string'
+        ? ai.meta.executorModel
+        : (info.defaultModels?.executor ?? '');
+    return {
+      ready: allowLocalCli,
+      provider: info.label,
+      source: ai.source,
+      model: model || null,
+      problem: allowLocalCli ? null : 'local_disabled',
+    };
+  }
   const pick = (v: unknown) => (typeof v === 'string' && v ? v : null);
   const planner = pick(ai.meta.plannerModel) ?? info?.defaultModels?.planner ?? null;
   const executor = pick(ai.meta.executorModel) ?? info?.defaultModels?.executor ?? planner;

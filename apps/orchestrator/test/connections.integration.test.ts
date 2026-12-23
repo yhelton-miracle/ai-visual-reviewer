@@ -280,3 +280,125 @@ describe('Phase 9.2 connections', () => {
     expect(JSON.stringify(log)).not.toContain(GOOD_ANTHROPIC);
   });
 });
+
+describe('Phase 9.8 local CLI accounts', () => {
+  it('links, re-checks, picks models and unlinks a CLI account without storing a secret', async () => {
+    const checks: string[] = [];
+    const local = await buildApp({
+      env,
+      db: h.db,
+      logger: false,
+      checkLocalCli: async (kind) => {
+        checks.push(kind);
+        return {
+          ok: true,
+          detail: `${kind} signed in`,
+          account: 'Claude subscription',
+          models: ['opus', 'sonnet'],
+        };
+      },
+    });
+    try {
+      const lws = (
+        await local.app.inject({
+          method: 'POST',
+          url: '/internal/workspaces',
+          headers: as(owner),
+          payload: { name: 'Local' },
+        })
+      ).json().id as string;
+      const list = (
+        await local.app.inject({ url: `/internal/workspaces/${lws}/connections`, headers: as(owner) })
+      ).json();
+      expect(list.localCli).toBe(true);
+      expect(list.kinds.map((k: { kind: string }) => k.kind)).toEqual(
+        expect.arrayContaining(['claude_cli', 'codex_cli', 'gh_cli']),
+      );
+
+      const link = await local.app.inject({
+        method: 'PUT',
+        url: `/internal/workspaces/${lws}/connections`,
+        headers: as(owner),
+        payload: { kind: 'claude_cli' },
+      });
+      expect(link.statusCode).toBe(200);
+      const conn = link.json().connection;
+      expect(conn).toMatchObject({
+        kind: 'claude_cli',
+        method: 'local',
+        hint: 'local',
+        label: 'Claude subscription',
+      });
+      expect(conn.meta.primary).toBe(true); // first AI connection becomes the default
+      const cred = await resolveCredential(h.db, KEY, { workspaceId: lws, repoId: null, kind: 'ai' });
+      expect(cred).toMatchObject({ kind: 'claude_cli', secret: 'local-cli-account' }); // nothing secret stored
+
+      // Re-check and model choice behave like any other connection.
+      const test = await local.app.inject({
+        method: 'POST',
+        url: `/internal/workspaces/${lws}/connections/${conn.id}/test`,
+        headers: as(owner),
+      });
+      expect(test.json().check).toMatchObject({ ok: true });
+      const patched = await local.app.inject({
+        method: 'PATCH',
+        url: `/internal/workspaces/${lws}/connections/${conn.id}`,
+        headers: as(owner),
+        payload: { executorModel: 'opus' },
+      });
+      expect(patched.json().connection.meta.executorModel).toBe('opus');
+      // Members may not link or unlink.
+      expect(
+        (
+          await local.app.inject({
+            method: 'PUT',
+            url: `/internal/workspaces/${lws}/connections`,
+            headers: as(member),
+            payload: { kind: 'codex_cli' },
+          })
+        ).statusCode,
+      ).toBe(404); // not a member of this workspace at all
+      const unlink = await local.app.inject({
+        method: 'DELETE',
+        url: `/internal/workspaces/${lws}/connections/${conn.id}`,
+        headers: as(owner),
+      });
+      expect(unlink.statusCode).toBe(200);
+      expect(await resolveCredential(h.db, KEY, { workspaceId: lws, repoId: null, kind: 'ai' })).toBeNull();
+      expect(checks).toEqual(['claude_cli', 'claude_cli']);
+    } finally {
+      await local.app.close();
+    }
+  });
+
+  it('refuses CLI accounts when the server disallows them, and still requires tokens for other kinds', async () => {
+    const strict = await buildApp({
+      env: { ...env, ALLOW_LOCAL_CLI_PROVIDERS: false },
+      db: h.db,
+      logger: false,
+    });
+    try {
+      const list = (
+        await strict.app.inject({ url: `/internal/workspaces/${ws}/connections`, headers: as(owner) })
+      ).json();
+      expect(list.localCli).toBe(false);
+      expect(list.kinds.some((k: { local?: boolean }) => k.local)).toBe(false);
+      const r = await strict.app.inject({
+        method: 'PUT',
+        url: `/internal/workspaces/${ws}/connections`,
+        headers: as(owner),
+        payload: { kind: 'gh_cli' },
+      });
+      expect(r.statusCode).toBe(403);
+      const noSecret = await strict.app.inject({
+        method: 'PUT',
+        url: `/internal/workspaces/${ws}/connections`,
+        headers: as(owner),
+        payload: { kind: 'slack' },
+      });
+      expect(noSecret.statusCode).toBe(400);
+    } finally {
+      await strict.app.close();
+    }
+  });
+});

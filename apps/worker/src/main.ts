@@ -22,6 +22,7 @@ const llm = env.LLM_SCRIPT
 if (env.LLM_SCRIPT) log.warn({ script: env.LLM_SCRIPT }, 'using a scripted LLM');
 
 const gh = GithubApp.fromEnv(env);
+const allowLocalCli = allowedUnlessProduction(env.ALLOW_LOCAL_CLI_PROVIDERS, env.NODE_ENV);
 const deps: JobDeps = {
   db: handle.db,
   gh,
@@ -30,6 +31,7 @@ const deps: JobDeps = {
     gh,
     secretsKey: env.SECRETS_ENCRYPTION_KEY,
     apiBase: env.GITHUB_API_BASE,
+    allowLocalCli,
   }),
   storage: storageFromEnv(env),
   llm,
@@ -55,6 +57,7 @@ const deps: JobDeps = {
             provider: 'platform',
           },
           platformFallback: env.PLATFORM_FALLBACK_CREDENTIALS === true,
+          allowLocalCli,
         }),
       }),
   orchestratorUrl: env.ORCHESTRATOR_URL,

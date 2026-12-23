@@ -59,6 +59,8 @@ const server = setupServer(
     HttpResponse.json({
       number: 7,
       title: 'Cart badge',
+      state: 'open',
+      merged_at: null,
       body: 'Fixes CU-123',
       user: { login: 'dev', avatar_url: 'a' },
       head: { ref: 'feat/cart', sha: 'abc7' },
@@ -335,5 +337,26 @@ describe('Phase 9.4 self-serve runs', () => {
     } finally {
       await strict.app.close();
     }
+  });
+
+  it('Phase 9.8: a run with “Report to GitHub” off writes nothing to GitHub', async () => {
+    const before = statuses.length;
+    const pf = await app.inject({
+      method: 'POST',
+      url: '/internal/runs/preflight',
+      headers: as(owner),
+      payload: { repoId, prNumber: 7 },
+    });
+    expect(pf.json().prState).toBe('open');
+    const r = await app.inject({
+      method: 'POST',
+      url: '/internal/runs',
+      headers: as(owner),
+      payload: { repoId, branch: 'main', previewUrl: 'https://main.preview.test', report: false },
+    });
+    expect(r.statusCode).toBe(201);
+    const run = await getRun(h.db, r.json().runId);
+    expect(run!.meta.quiet).toBe(true);
+    expect(statuses.length).toBe(before); // no commit status posted
   });
 });

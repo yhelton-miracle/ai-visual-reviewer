@@ -27,8 +27,8 @@ export interface OpenAiCompatOptions {
 
 // ---------- wire types (only the parts we use) -----------------------------------------------------------
 
-type Part = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } };
-type ChatMessage =
+export type Part = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } };
+export type ChatMessage =
   | { role: 'system'; content: string }
   | { role: 'user'; content: string | Part[] }
   | {
@@ -194,7 +194,7 @@ function imageUrl(b: AnyBlock): string | null {
   return null;
 }
 
-function toChatMessages(req: LlmRequest): ChatMessage[] {
+export function toChatMessages(req: LlmRequest): ChatMessage[] {
   const out: ChatMessage[] = [];
   const sys = systemText(req.system);
   if (sys) out.push({ role: 'system', content: sys });

@@ -37,6 +37,7 @@
     branch: string;
     headSha: string;
     prNumber: number | null;
+    prState: 'open' | 'closed' | 'merged' | null;
     title: string;
     previewUrl: string | null;
     previewSource: string | null;
@@ -144,6 +145,7 @@
         repoId: repo.id,
         ...(pre.prNumber ? { prNumber: pre.prNumber } : { branch: pre.branch }),
         ...(previewUrl.trim() ? { previewUrl: previewUrl.trim() } : {}),
+        report,
       });
       await goto(`/runs/${r.runId}/plan`);
     } catch (e) {
@@ -154,6 +156,13 @@
     }
   }
   const canNext = $derived(mode === 'pr' ? !!pr : !!branch);
+  /** Phase 9.8: write commit status + review to GitHub. Off by default for closed/merged PRs. */
+  let report = $state(true);
+  let reportTouched = $state(false);
+  $effect(() => {
+    if (pre && !reportTouched) report = !pre.prState || pre.prState === 'open';
+  });
+  let prInput = $state('');
   const urlOk = $derived(/^https?:\/\/\S+$/.test(previewUrl.trim()));
 </script>
 
@@ -269,6 +278,24 @@
           <Unplug class="h-4 w-4" />{m.repo_not_connected()}
         </p>
       {:else if mode === 'pr'}
+        <!-- Any PR by number, including closed or merged ones (the list shows open PRs only). -->
+        <label class="mt-4 flex items-center gap-2 text-sm text-muted">
+          {m.new_run_pr_number()}
+          <span class="relative">
+            <span class="absolute top-1/2 left-2.5 -translate-y-1/2 text-faint">#</span>
+            <input
+              class="input h-9 w-32 pl-6 font-mono"
+              inputmode="numeric"
+              placeholder="1234"
+              bind:value={prInput}
+              oninput={() => {
+                const n = Number(prInput.replace(/\D/g, ''));
+                if (n > 0) pr = n;
+              }}
+              data-testid="pr-number"
+            />
+          </span>
+        </label>
         {#if pulls.length === 0}
           <p class="mt-4 text-sm text-muted">{m.repo_no_pulls()}</p>
         {:else}
@@ -399,6 +426,24 @@
           </div>
         </div>
       {/if}
+      <label
+        class="mt-4 flex items-start gap-3 rounded-xl bg-surface-2 px-3 py-2.5 text-sm"
+        data-testid="report-toggle"
+      >
+        <input
+          type="checkbox"
+          class="mt-0.5 accent-[var(--brand)]"
+          bind:checked={report}
+          onchange={() => (reportTouched = true)}
+        />
+        <span>
+          <span class="font-medium">{m.new_run_report()}</span>
+          <span class="block text-xs text-muted">
+            {report ? m.new_run_report_on() : m.new_run_report_off()}
+            {#if pre?.prState && pre.prState !== 'open'}{m.new_run_report_closed({ state: pre.prState })}{/if}
+          </span>
+        </span>
+      </label>
       {#if err}
         <p class="mt-4 text-sm text-fail" role="alert">
           {err.msg}

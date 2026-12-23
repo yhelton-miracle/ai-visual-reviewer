@@ -3,6 +3,7 @@ import { resolveCredential, type Db, type RepoRow } from '@air/db';
 import { AI_PROVIDERS, type AiProviderKind } from '@air/shared';
 import { AnthropicLlmClient } from './anthropic.ts';
 import { OpenAiCompatClient } from './openai-compat.ts';
+import { CliLlmClient } from './cli.ts';
 import type { LlmClient } from './types.ts';
 
 export interface RunLlm {
@@ -26,9 +27,23 @@ export function clientFor(
   kind: AiProviderKind,
   secret: string,
   meta: Record<string, unknown>,
-  opts: { fetch?: typeof fetch } = {},
+  opts: { fetch?: typeof fetch; allowLocalCli?: boolean } = {},
 ): RunLlm {
   const info = AI_PROVIDERS[kind];
+  if (info.local) {
+    // Phase 9.8: the subscription signed in to the CLI on this machine. Empty model = the CLI's default.
+    if (!opts.allowLocalCli)
+      throw new NoAiError(
+        `${info.label} uses a CLI account on the server, which is disabled here (ALLOW_LOCAL_CLI_PROVIDERS).`,
+      );
+    return {
+      llm: new CliLlmClient({ kind: kind as 'claude_cli' | 'codex_cli' }),
+      plannerModel: str(meta.plannerModel) ?? info.defaultModels?.planner ?? '',
+      executorModel: str(meta.executorModel) ?? info.defaultModels?.executor ?? '',
+      serverFeatures: false,
+      provider: kind,
+    };
+  }
   const planner = str(meta.plannerModel) ?? info.defaultModels?.planner ?? null;
   const executor = str(meta.executorModel) ?? info.defaultModels?.executor ?? planner;
   if (!planner || !executor)
@@ -71,6 +86,7 @@ export function makeLlmResolver(d: {
   /** The env-configured client (ANTHROPIC_API_KEY + PLANNER_MODEL/EXECUTOR_MODEL), if any. */
   platform: RunLlm | null;
   platformFallback: boolean;
+  allowLocalCli?: boolean;
 }): LlmResolver {
   return async (repo) => {
     if (repo.workspaceId) {
@@ -79,7 +95,10 @@ export function makeLlmResolver(d: {
         repoId: repo.id,
         kind: 'ai',
       });
-      if (cred) return clientFor(cred.kind as AiProviderKind, cred.secret, cred.meta);
+      if (cred)
+        return clientFor(cred.kind as AiProviderKind, cred.secret, cred.meta, {
+          allowLocalCli: !!d.allowLocalCli,
+        });
       if (d.platformFallback && d.platform) return d.platform;
       throw new NoAiError('No AI provider is connected for this workspace (settings → Connections).');
     }

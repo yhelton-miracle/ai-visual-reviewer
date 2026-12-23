@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Sparkles, GitPullRequest, Send, ShieldCheck, TriangleAlert, Info } from '@lucide/svelte';
+  import { Sparkles, GitPullRequest, Send, ShieldCheck, TriangleAlert, Info, Laptop } from '@lucide/svelte';
   import { m } from '#lib/paraglide/messages.js';
   import ConnectionCard from '#lib/components/connections/ConnectionCard.svelte';
   import type { PageProps } from './$types';
@@ -62,8 +62,35 @@
         </h2>
         <p class="text-sm text-muted">{g.hint()}</p>
       </div>
+      {#if g.id === 'ai' && data.kinds.some((k) => k.group === 'ai' && k.local)}
+        <!-- Phase 9.8: your own subscription, through a CLI signed in on this machine. -->
+        <div
+          class="rounded-2xl border border-dashed border-brand/30 bg-brand-soft/30 p-3"
+          data-testid="local-accounts"
+        >
+          <h3 class="flex items-center gap-2 text-sm font-semibold">
+            <Laptop class="h-4 w-4 text-brand" />{m.conn_local_title()}
+          </h3>
+          <p class="mb-3 text-xs text-muted">{m.conn_local_subtitle()}</p>
+          <div class="grid gap-3 md:grid-cols-2">
+            {#each data.kinds.filter((k) => k.group === 'ai' && k.local) as k (k.kind)}
+              <ConnectionCard
+                info={k}
+                workspaceId={data.workspace.id}
+                conns={data.connections.filter((c) => c.kind === k.kind)}
+                repos={data.repos}
+                admin={data.admin}
+                member={data.member}
+                oauth={null}
+                canSave={data.encryption}
+              />
+            {/each}
+          </div>
+        </div>
+        <p class="text-xs font-semibold tracking-wide text-faint uppercase">{m.conn_api_keys_title()}</p>
+      {/if}
       <div class={['grid gap-3', g.id === 'ai' ? 'md:grid-cols-2' : '']}>
-        {#each data.kinds.filter((k) => k.group === g.id) as k (k.kind)}
+        {#each data.kinds.filter((k) => k.group === g.id && (g.id !== 'ai' || !k.local)) as k (k.kind)}
           <ConnectionCard
             info={k}
             workspaceId={data.workspace.id}

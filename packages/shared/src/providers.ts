@@ -1,5 +1,5 @@
 // Phase 9.2/9.5: provider catalogue shared by the orchestrator (connection checks) and the worker (LLM calls).
-import type { AiProviderKind, ConnectionKind } from './enums.ts';
+import { isLocalCliKind, type AiProviderKind, type ConnectionKind } from './enums.ts';
 
 export interface AiProviderInfo {
   kind: AiProviderKind;
@@ -12,6 +12,8 @@ export interface AiProviderInfo {
   defaultModels?: { planner: string; executor: string };
   /** OAuth flow available instead of pasting a key. */
   oauth?: boolean;
+  /** Phase 9.8: runs through a signed-in CLI on the worker machine (the user's subscription, no key). */
+  local?: { command: string; signIn: string };
 }
 
 export const AI_PROVIDERS: Record<AiProviderKind, AiProviderInfo> = {
@@ -41,12 +43,32 @@ export const AI_PROVIDERS: Record<AiProviderKind, AiProviderInfo> = {
     keysUrl: 'https://openrouter.ai/keys',
     oauth: true,
   },
+  claude_cli: {
+    kind: 'claude_cli',
+    label: 'Claude Code (your Claude subscription)',
+    baseUrl: '',
+    keysUrl: 'https://code.claude.com/docs/en/setup',
+    // CLI aliases: always the latest Opus / Sonnet the subscription offers.
+    defaultModels: { planner: 'opus', executor: 'sonnet' },
+    local: { command: 'claude', signIn: 'claude auth login' },
+  },
+  codex_cli: {
+    kind: 'codex_cli',
+    label: 'Codex CLI (your ChatGPT plan)',
+    baseUrl: '',
+    keysUrl: 'https://developers.openai.com/codex/cli',
+    // Empty = the model configured in Codex itself.
+    defaultModels: { planner: '', executor: '' },
+    local: { command: 'codex', signIn: 'codex login' },
+  },
 };
 
 export interface ConnectionKindInfo {
   kind: ConnectionKind;
   label: string;
   group: 'ai' | 'git' | 'delivery';
+  /** Phase 9.8: uses a CLI account on this machine instead of a pasted secret. */
+  local?: boolean;
   /** What the secret is, shown as the input label. */
   secretLabel: string;
   /** Extra non-secret fields saved in meta. */
@@ -59,9 +81,10 @@ export const CONNECTION_KINDS: ConnectionKindInfo[] = [
     kind: p.kind,
     label: p.label,
     group: 'ai' as const,
-    secretLabel: 'API key',
+    secretLabel: p.local ? '' : 'API key',
     helpUrl: p.keysUrl,
     available: true,
+    ...(p.local ? { local: true } : {}),
   })),
   {
     kind: 'github',
@@ -70,6 +93,15 @@ export const CONNECTION_KINDS: ConnectionKindInfo[] = [
     secretLabel: 'Fine-grained personal access token (github_pat_…)',
     helpUrl: 'https://github.com/settings/personal-access-tokens/new',
     available: true,
+  },
+  {
+    kind: 'gh_cli',
+    label: 'GitHub CLI (your gh login)',
+    group: 'git',
+    secretLabel: '',
+    helpUrl: 'https://cli.github.com/manual/gh_auth_login',
+    available: true,
+    local: true,
   },
   {
     kind: 'bitbucket',
@@ -99,6 +131,7 @@ export const CONNECTION_KINDS: ConnectionKindInfo[] = [
 
 /** Cheap shape checks so obvious paste mistakes fail before a network round trip. */
 export function secretLooksValid(kind: ConnectionKind, secret: string): string | null {
+  if (isLocalCliKind(kind)) return null;
   const s = secret.trim();
   if (s.length < 8 || s.length > 4096 || /\s/.test(s)) return 'That does not look like a token.';
   if (kind === 'slack' && !/^xox[bp]-/.test(s)) return 'Slack bot tokens start with xoxb-.';

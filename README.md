@@ -166,15 +166,25 @@ The dashboard is multi-tenant. Nobody has to touch the server to start testing:
    - Keys are verified, encrypted with AES-256-GCM and never shown again; only the last 4 characters are
      displayed.
    - A repository can override the workspace's provider.
+   - **Or use your own subscription** (self-hosted, `ALLOW_LOCAL_CLI_PROVIDERS`): sign in once on the
+     server machine with `claude auth login` (Claude Code) or `codex login` (Codex CLI), then click
+     *Link my account*. Runs then use your plan instead of an API key. You can re-check, change the
+     models, re-link or unlink at any time. Usage counts against the plan's own limits; the per-run USD
+     cap does not apply.
 3. **Connect GitHub:** sign in with GitHub, install the GitHub App on the repo, or paste a fine-grained
    token (Contents: read, Pull requests: read and write, Commit statuses: read and write, Deployments:
-   read). With a token the PR shows a commit status instead of a check run.
+   read). With a token the PR shows a commit status instead of a check run. On a self-hosted instance
+   you can instead link the **GitHub CLI** (`gh auth login`); its token is read when needed and never
+   stored.
 4. **Add a repository** in *Workspace → Repositories*. You need push access, which is verified with your
    GitHub sign-in or the workspace token.
 5. **Start a run** with *New run*:
    1. Pick a PR or a branch.
    2. Confirm the preview URL, which is detected from GitHub Deployments or preview statuses, or pasted.
    3. Approve the plan and watch it test.
+
+   *Any PR by number* also accepts closed or merged PRs. Turn **Report to GitHub** off (the default for
+   closed PRs) to test without posting a status, check or comment on the PR.
 
    Runs are listed with filters and keyset pagination.
 6. **Optionally connect Slack and ClickUp** for review delivery, by token or by OAuth when the operator has
@@ -185,7 +195,9 @@ The home page shows a getting-started checklist until these steps are done.
 ### Running a public instance
 
 - Keep `PLATFORM_FALLBACK_CREDENTIALS=false` so users bring their own keys and don't spend yours.
-- Leave `ALLOW_PRIVATE_PREVIEW_URLS` and `ALLOW_SETUP_SCRIPTS` unset in production, which means refused.
+- Leave `ALLOW_PRIVATE_PREVIEW_URLS`, `ALLOW_SETUP_SCRIPTS` and `ALLOW_LOCAL_CLI_PROVIDERS` unset in
+  production, which means refused. Linking a personal Claude/ChatGPT subscription for other people's runs
+  would share your account.
   Also block worker egress to private ranges at the network level.
 - Tune `MAX_ACTIVE_RUNS_PER_WORKSPACE` and `MAX_RUNS_PER_DAY_PER_WORKSPACE`.
 - Never set `DEV_LOGIN`.

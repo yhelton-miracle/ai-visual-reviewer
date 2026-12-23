@@ -560,3 +560,33 @@ Non-obvious choices made while implementing `IMPLEMENTATION_PLAN.md`, newest las
   - The test caught a real bug: the dismiss button was covered by the header row.
 - README gained a "Self-serve mode" walkthrough and a public-instance checklist. SECURITY gained a Phase 9
   table (rows 20–26), and `.env.example` documents every new variable.
+
+### 9.8 Your own subscription through local CLIs
+
+- **Claude Code and Codex are LLM adapters behind the same `LlmClient` seam** (`CliLlmClient`). Each call
+  is stateless: the whole conversation is rendered as a transcript (with old tool results cleared, and
+  only the screenshots since the last assistant turn attached), the tool catalogue goes into the system
+  prompt, and the CLI must answer with one JSON object `{"text","tool_calls":[…]}` (or the structured-output
+  schema). The planner and agent loop are unchanged.
+- **Claude Code flags trim its own context** (`--tools "" --strict-mcp-config --setting-sources ""
+  --disable-slash-commands --no-session-persistence`, a replaced system prompt): about 0.9k tokens of
+  overhead instead of about 58k. **Never `--bare`**: it turns off OAuth, which is the whole point.
+  Codex runs `exec --ephemeral --ignore-user-config -s read-only` with images via `-i`.
+- **Every call runs in a fresh, empty temp directory with `cliEnv`**, which drops our secrets and any
+  `ANTHROPIC_API_KEY`/`OPENAI_API_KEY`/`GH_TOKEN`-style overrides, so the CLI uses the signed-in account and
+  can't read the repo or our environment.
+- **Usage is reported as zero**: subscription calls have no per-token price, so the per-run USD cap does not
+  apply. The plan's own limits do.
+- **Gated by `ALLOW_LOCAL_CLI_PROVIDERS`** (allowed outside production). On a shared instance it would let
+  every workspace spend the server owner's personal subscription. The orchestrator hides the cards, refuses
+  linking (403), and the worker refuses to build the client when it is off.
+- **Linking stores no secret**: the connection row has method `local` and a placeholder; linking and
+  *Re-check* run `claude auth status`, `codex login status` or `gh api user`. The email and organization
+  from `claude auth status` are not kept.
+- **gh as a git credential**: lookup order is a GitHub token connection, then `gh_cli`. The token comes from
+  `gh auth token` when needed, is cached in memory for 5 minutes and is never written to the database.
+- **Quiet mode** (`meta.quiet`, *Report to GitHub* off) skips every GitHub write: commit status, check run,
+  PR summary and the GitHub review delivery (marked skipped with a reason). The wizard turns it off by
+  default for closed and merged PRs, and *Any PR by number* lets you test those, for example to replay
+  past work against a local environment.
+

@@ -576,5 +576,22 @@
   "start_repo_title": "Add a repository",
   "start_repo_body": "Pick one you can push to. We verify access before adding it.",
   "start_run_title": "Start your first run",
-  "start_run_body": "Choose a PR, confirm the preview URL, approve the plan, watch it test."
+  "start_run_body": "Choose a PR, confirm the preview URL, approve the plan, watch it test.",
+  "conn_local_title": "Use your own subscription",
+  "conn_local_subtitle": "Link the AI CLI you are signed in to on this machine (Claude Code, Codex). Runs use your plan, with no API key. Change, re-link or unlink it anytime.",
+  "conn_api_keys_title": "Or use an API key",
+  "conn_local_account": "Local account on this machine",
+  "conn_local_link": "Link my account",
+  "conn_local_relink": "Re-link",
+  "conn_local_recheck": "Re-check sign-in",
+  "conn_local_unlink": "Unlink",
+  "conn_local_unlink_confirm": "Unlink {name}? Runs will stop using this account. Nothing is changed in the CLI itself.",
+  "conn_local_hint": "Uses the {cmd} CLI signed in on the server machine. Not signed in yet? Run",
+  "conn_local_docs": "Setup guide",
+  "conn_local_model_default": "CLI default",
+  "new_run_pr_number": "Any PR by number",
+  "new_run_report": "Report to GitHub",
+  "new_run_report_on": "Sets a commit status on the PR and posts the review when you submit.",
+  "new_run_report_off": "Nothing is written to GitHub: no status, no comment. Results stay in this dashboard.",
+  "new_run_report_closed": " This PR is {state}, so reporting is off by default."
 }

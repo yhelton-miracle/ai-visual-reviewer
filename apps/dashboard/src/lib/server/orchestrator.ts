@@ -168,8 +168,10 @@ export const ConnectionsPayload = z.object({
       secretLabel: z.string(),
       helpUrl: z.string(),
       available: z.boolean(),
+      local: z.boolean().optional(),
     }),
   ),
+  localCli: z.boolean().default(false),
   oauth: z.object({
     slack: z.object({ clientId: z.string(), scopes: z.string() }).nullable(),
     clickup: z.object({ clientId: z.string() }).nullable(),
@@ -219,6 +221,7 @@ export const PullItem = z.object({
 export type PullItem = z.infer<typeof PullItem>;
 export const Preflight = z.object({
   repo: z.string(),
+  prState: z.enum(['open', 'closed', 'merged']).nullable().default(null),
   branch: z.string(),
   headSha: z.string(),
   prNumber: z.number().nullable(),

@@ -116,14 +116,25 @@ export const GitProviderKind = z.enum(['github', 'bitbucket']);
 export type GitProviderKind = z.infer<typeof GitProviderKind>;
 
 /** Credentials a workspace (or one repo) can bring (Phase 9.2). */
-export const AiProviderKind = z.enum(['anthropic', 'openai', 'gemini', 'openrouter']);
+export const AiProviderKind = z.enum([
+  'anthropic',
+  'openai',
+  'gemini',
+  'openrouter',
+  // Phase 9.8: the user's own subscription through a CLI signed in on the worker's machine.
+  'claude_cli',
+  'codex_cli',
+]);
 export type AiProviderKind = z.infer<typeof AiProviderKind>;
 export const ConnectionKind = z.enum([
   'anthropic',
   'openai',
   'gemini',
   'openrouter',
+  'claude_cli',
+  'codex_cli',
   'github',
+  'gh_cli',
   'bitbucket',
   'slack',
   'clickup',
@@ -131,6 +142,11 @@ export const ConnectionKind = z.enum([
 export type ConnectionKind = z.infer<typeof ConnectionKind>;
 export const isAiKind = (k: ConnectionKind): k is AiProviderKind =>
   (AiProviderKind.options as string[]).includes(k);
+/** Phase 9.8: connections that use an account signed in to a CLI on this machine (no stored secret). */
+export const LOCAL_CLI_KINDS = ['claude_cli', 'codex_cli', 'gh_cli'] as const;
+export type LocalCliKind = (typeof LOCAL_CLI_KINDS)[number];
+export const isLocalCliKind = (k: string): k is LocalCliKind =>
+  (LOCAL_CLI_KINDS as readonly string[]).includes(k);
 
 /** Job payloads (pg-boss). */
 export const RunJob = z.object({ runId: z.uuid() });

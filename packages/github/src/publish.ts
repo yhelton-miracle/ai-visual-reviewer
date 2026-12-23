@@ -24,7 +24,7 @@ export async function publishRunSummary(
   try {
     const run = await getRun(db, runId);
     const repo = run && (await getRepo(db, run.repoId));
-    if (!run || !repo) return;
+    if (!run || !repo || run.meta.quiet) return;
     const access = opts.gitAccess
       ? await opts.gitAccess(repo)
       : await openGitAccess(gh, repo, async () => null);

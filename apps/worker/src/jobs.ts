@@ -89,7 +89,7 @@ export async function repoAccess(
 }
 
 async function syncCheck(d: JobDeps, run: RunRow, repo: RepoRow, status: RunStatus, summary?: string) {
-  if (!d.gh && !d.gitAccess) return;
+  if ((!d.gh && !d.gitAccess) || run.meta.quiet) return;
   try {
     const access = await gitAccessFor(d, repo);
     if (!access || (access.via === 'app' && !run.checkRunId)) return;

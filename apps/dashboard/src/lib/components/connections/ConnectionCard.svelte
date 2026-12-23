@@ -13,6 +13,9 @@
     Eye,
     EyeOff,
     LogIn,
+    Laptop,
+    Link2,
+    Unlink,
   } from '@lucide/svelte';
   import { invalidateAll } from '$app/navigation';
   import type { ConnectionKind } from '@air/shared';
@@ -38,6 +41,8 @@
     secretLabel: string;
     helpUrl: string;
     available: boolean;
+    /** Phase 9.8: a CLI account signed in on the server machine (no secret). */
+    local?: boolean;
   };
 
   let {
@@ -63,7 +68,14 @@
   const main = $derived(conns.find((c) => !c.repoId) ?? null);
   const overrides = $derived(conns.filter((c) => c.repoId));
   const isAi = $derived(info.group === 'ai');
-  const hasDefaults = $derived(info.kind === 'anthropic');
+  const local = $derived(!!info.local);
+  const hasDefaults = $derived(info.kind === 'anthropic' || local);
+  const CLI: Record<string, { cmd: string; signIn: string }> = {
+    claude_cli: { cmd: 'claude', signIn: 'claude auth login' },
+    codex_cli: { cmd: 'codex', signIn: 'codex login' },
+    gh_cli: { cmd: 'gh', signIn: 'gh auth login' },
+  };
+  const cli = $derived(CLI[info.kind]);
 
   let editing = $state(false);
   let secret = $state('');
@@ -83,6 +95,9 @@
     bitbucket: 'from-[#2684ff] to-[#0052cc]',
     slack: 'from-[#4a154b] to-[#e01e5a]',
     clickup: 'from-[#7b68ee] to-[#fd71af]',
+    claude_cli: 'from-[#d97757] to-[#8a3b1f]',
+    codex_cli: 'from-[#111827] to-[#10a37f]',
+    gh_cli: 'from-[#24292f] to-[#8250df]',
   };
   const repoName = (id: string | null) => repos.find((r) => r.id === id)?.fullName ?? id ?? '';
   const models = (c: Conn) => (Array.isArray(c.meta.models) ? (c.meta.models as string[]) : []);
@@ -102,12 +117,13 @@
       busy = null;
     }
   }
-  async function save(e: SubmitEvent) {
-    e.preventDefault();
+  async function save(e?: Event) {
+    e?.preventDefault();
     const r = await run('save', () =>
       api<{ check?: { detail: string } }>(`/api/workspaces/${workspaceId}/connections`, 'PUT', {
         kind: info.kind,
-        secret: secret.trim(),
+        // CLI accounts store no secret: the server checks the CLI's sign-in instead.
+        ...(local ? {} : { secret: secret.trim() }),
         ...(scope ? { repoId: scope } : {}),
       }),
     );
@@ -153,7 +169,11 @@
 
 {#snippet details(c: Conn)}
   <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
-    <span class="flex items-center gap-1 font-mono"><KeyRound class="h-3 w-3" />{c.hint}</span>
+    {#if c.method === 'local'}
+      <span class="flex items-center gap-1"><Laptop class="h-3 w-3" />{m.conn_local_account()}</span>
+    {:else}
+      <span class="flex items-center gap-1 font-mono"><KeyRound class="h-3 w-3" />{c.hint}</span>
+    {/if}
     {#if c.label}<span>· {c.label}</span>{/if}
     {#if c.method === 'oauth'}<span>· {m.conn_via_oauth()}</span>{/if}
     {#if c.verifiedAt}<span>· {m.conn_verified({ when: relativeTime(c.verifiedAt, Date.now()) })}</span>{/if}
@@ -162,13 +182,13 @@
 {/snippet}
 
 {#snippet actions(c: Conn)}
-  <div class="flex items-center gap-1">
+  <div class="ml-auto flex shrink-0 items-center gap-1">
     {#if member}
       <button type="button" class="btn-ghost h-8 px-2 text-sm" disabled={!!busy} onclick={() => test(c)}>
         {#if busy === `test:${c.id}`}<Loader2 class="h-3.5 w-3.5 animate-spin" />{:else}<RefreshCw
             class="h-3.5 w-3.5"
           />{/if}
-        {m.conn_test()}
+        {local ? m.conn_local_recheck() : m.conn_test()}
       </button>
     {/if}
     {#if admin}
@@ -178,7 +198,9 @@
         disabled={!!busy}
         onclick={() => (confirmDelete = c)}
       >
-        <Trash2 class="h-3.5 w-3.5" />{m.conn_remove()}
+        {#if local}<Unlink class="h-3.5 w-3.5" />{m.conn_local_unlink()}{:else}<Trash2
+            class="h-3.5 w-3.5"
+          />{m.conn_remove()}{/if}
       </button>
     {/if}
   </div>
@@ -187,15 +209,26 @@
 {#snippet modelPicker(c: Conn, field: 'plannerModel' | 'executorModel', label: string)}
   <label class="grid gap-1 text-xs font-medium text-muted">
     {label}
-    <select
-      class="input h-8 py-0 pr-8 text-sm"
-      disabled={!admin || !!busy}
-      value={str(c.meta[field])}
-      onchange={(e) => patch(c, { [field]: e.currentTarget.value || null })}
-    >
-      <option value="">{hasDefaults ? m.conn_model_default() : m.conn_model_pick()}</option>
-      {#each models(c) as id (id)}<option value={id}>{id}</option>{/each}
-    </select>
+    {#if local && !models(c).length}
+      <!-- No model list from this CLI: free text, empty = the CLI's own default. -->
+      <input
+        class="input h-8 py-0 font-mono text-sm"
+        disabled={!admin || !!busy}
+        value={str(c.meta[field])}
+        placeholder={m.conn_local_model_default()}
+        onchange={(e) => patch(c, { [field]: e.currentTarget.value.trim() || null })}
+      />
+    {:else}
+      <select
+        class="input h-8 py-0 pr-8 text-sm"
+        disabled={!admin || !!busy}
+        value={str(c.meta[field])}
+        onchange={(e) => patch(c, { [field]: e.currentTarget.value || null })}
+      >
+        <option value="">{hasDefaults ? m.conn_model_default() : m.conn_model_pick()}</option>
+        {#each models(c) as id (id)}<option value={id}>{id}</option>{/each}
+      </select>
+    {/if}
   </label>
 {/snippet}
 
@@ -212,7 +245,7 @@
     >
       {info.label.slice(0, 1)}
     </span>
-    <div class="min-w-0 flex-1">
+    <div class="min-w-48 flex-1">
       <div class="flex flex-wrap items-center gap-2">
         <h3 class="font-semibold">{info.label}</h3>
         {@render status(main)}
@@ -269,7 +302,48 @@
 
   {#if info.available && admin && canSave}
     <div class={['mt-4', main ? 'border-t border-border pt-3' : '']}>
-      {#if main && !editing}
+      {#if local}
+        <div class="grid gap-2" data-testid="local-link">
+          {#if !main}
+            <p class="text-xs text-muted">
+              {m.conn_local_hint({ cmd: cli?.cmd ?? '' })}
+              <code class="rounded bg-surface-2 px-1 font-mono">{cli?.signIn}</code>
+            </p>
+          {/if}
+          <div class="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              class={main ? 'btn-ghost h-8 px-2 text-sm' : 'btn-primary h-9'}
+              disabled={!!busy}
+              onclick={() => save()}
+            >
+              {#if busy === 'save'}<Loader2 class="h-4 w-4 animate-spin" />{:else}<Link2
+                  class="h-4 w-4"
+                />{/if}
+              {main ? m.conn_local_relink() : m.conn_local_link()}
+            </button>
+            {#if repos.length}
+              <label class="flex items-center gap-2 text-xs text-muted">
+                {m.conn_scope()}
+                <select class="input h-7 w-auto py-0 pr-7 text-xs" bind:value={scope}>
+                  <option value="">{m.conn_scope_workspace()}</option>
+                  {#each repos as r (r.id)}<option value={r.id}>
+                      {m.conn_scope_repo({ repo: r.fullName })}
+                    </option>{/each}
+                </select>
+              </label>
+            {/if}
+            <a
+              class="inline-flex items-center gap-1 text-xs text-brand hover:underline"
+              href={info.helpUrl}
+              target="_blank"
+              rel="noreferrer noopener"
+            >
+              {m.conn_local_docs()}<ExternalLink class="h-3 w-3" />
+            </a>
+          </div>
+        </div>
+      {:else if main && !editing}
         <button type="button" class="btn-ghost h-8 px-2 text-sm" onclick={() => (editing = true)}>
           <KeyRound class="h-3.5 w-3.5" />{m.conn_replace()}
         </button>
@@ -353,7 +427,7 @@
       class="card fixed top-1/2 left-1/2 z-50 w-[min(26rem,92vw)] -translate-x-1/2 -translate-y-1/2 p-6 shadow-lift"
     >
       <AlertDialog.Description class="text-sm">
-        {m.conn_remove_confirm({
+        {(local ? m.conn_local_unlink_confirm : m.conn_remove_confirm)({
           name: confirmDelete?.repoId ? `${info.label} (${repoName(confirmDelete.repoId)})` : info.label,
         })}
       </AlertDialog.Description>
@@ -363,7 +437,7 @@
           class="btn-primary bg-fail hover:bg-fail"
           onclick={() => confirmDelete && remove(confirmDelete)}
         >
-          {m.conn_remove()}
+          {local ? m.conn_local_unlink() : m.conn_remove()}
         </AlertDialog.Action>
       </div>
     </AlertDialog.Content>

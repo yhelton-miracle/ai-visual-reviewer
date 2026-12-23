@@ -17,9 +17,17 @@ import {
   upsertConnection,
   type Db,
 } from '@air/db';
-import { CONNECTION_KINDS, ConnectionKind, isAiKind, secretLooksValid } from '@air/shared';
+import {
+  CONNECTION_KINDS,
+  ConnectionKind,
+  isAiKind,
+  isLocalCliKind,
+  secretLooksValid,
+  type LocalCliKind,
+} from '@air/shared';
 import { actor, guard } from '../tenancy/routes.ts';
-import { checkConnection, type CheckBases } from './checks.ts';
+import { checkConnection, type CheckBases, type CheckResult } from './checks.ts';
+import { checkLocalCli } from './local-cli.ts';
 import { exchangeOAuthCode, OAuthProvider, oauthClients, type OAuthEnv } from './oauth.ts';
 
 export interface ConnectionRouteDeps {
@@ -28,7 +36,14 @@ export interface ConnectionRouteDeps {
   bases: CheckBases;
   oauth: OAuthEnv;
   platformFallback: boolean;
+  /** Phase 9.8: CLI-account connections (claude_cli, codex_cli, gh_cli) are allowed on this server. */
+  localCli?: boolean;
+  /** Tests: replaces the CLI sign-in check. */
+  checkLocal?: (kind: LocalCliKind) => Promise<CheckResult>;
 }
+
+/** Stored in place of a secret for CLI-account connections (nothing secret is kept). */
+const LOCAL_PLACEHOLDER = 'local-cli-account';
 
 const Ws = z.object({ workspaceId: z.uuid() });
 const WsConn = Ws.extend({ connectionId: z.uuid() });
@@ -59,7 +74,8 @@ export function connectionRoutes(internal: FastifyInstance, d: ConnectionRouteDe
       await requireRole(db, p.data.workspaceId, u.id, 'viewer');
       return {
         connections: (await listConnections(db, p.data.workspaceId)).map(toConnectionView),
-        kinds: CONNECTION_KINDS,
+        kinds: CONNECTION_KINDS.filter((k) => !k.local || d.localCli),
+        localCli: !!d.localCli,
         oauth: oauthClients(d.oauth),
         platformFallback: d.platformFallback,
         encryption: !!d.secretsKey,
@@ -71,7 +87,8 @@ export function connectionRoutes(internal: FastifyInstance, d: ConnectionRouteDe
     kind: ConnectionKind,
     repoId: z.uuid().nullish(),
     label: z.string().trim().max(80).optional(),
-    secret: z.string().trim().min(1).max(4096),
+    // Optional only for CLI-account kinds (checked below).
+    secret: z.string().trim().min(1).max(4096).optional(),
     meta: z
       .object({
         plannerModel: Model.optional(),
@@ -91,19 +108,29 @@ export function connectionRoutes(internal: FastifyInstance, d: ConnectionRouteDe
       await requireRole(db, p.data.workspaceId, u.id, 'admin');
       if (!CONNECTION_KINDS.find((k) => k.kind === b.data.kind)?.available)
         return reply.code(400).send({ error: `${b.data.kind} is not supported yet` });
-      const shape = secretLooksValid(b.data.kind, b.data.secret);
+      const local = isLocalCliKind(b.data.kind);
+      if (local && !d.localCli)
+        return reply.code(403).send({
+          error: 'Local CLI accounts are disabled on this server (ALLOW_LOCAL_CLI_PROVIDERS).',
+        });
+      const secret = local ? LOCAL_PLACEHOLDER : b.data.secret;
+      if (!secret) return reply.code(400).send({ error: 'A token is required.' });
+      const shape = secretLooksValid(b.data.kind, secret);
       if (shape) return reply.code(400).send({ error: shape });
       if (!(await repoInWorkspace(p.data.workspaceId, b.data.repoId)))
         return reply.code(404).send({ error: 'Repository not found in this workspace' });
       // Verify before saving, so a typo never replaces a working credential.
-      const check = await checkConnection(b.data.kind, b.data.secret, d.bases);
+      const check = isLocalCliKind(b.data.kind)
+        ? await (d.checkLocal ?? checkLocalCli)(b.data.kind)
+        : await checkConnection(b.data.kind, secret, d.bases);
       if (!check.ok) return reply.code(422).send({ error: check.detail });
       const row = await upsertConnection(db, d.secretsKey!, {
         workspaceId: p.data.workspaceId,
         repoId: b.data.repoId ?? null,
         kind: b.data.kind,
         label: b.data.label ?? check.account ?? '',
-        secret: b.data.secret,
+        secret,
+        ...(local ? { method: 'local' } : {}),
         meta: {
           ...(b.data.meta ?? {}),
           ...(check.models ? { models: check.models } : {}),
@@ -142,7 +169,9 @@ export function connectionRoutes(internal: FastifyInstance, d: ConnectionRouteDe
       const row = await getConnection(db, p.data.connectionId);
       if (!row || row.workspaceId !== p.data.workspaceId)
         return reply.code(404).send({ error: 'connection not found' });
-      const check = await checkConnection(row.kind, decryptConnection(row, d.secretsKey!), d.bases);
+      const check = isLocalCliKind(row.kind)
+        ? await (d.checkLocal ?? checkLocalCli)(row.kind)
+        : await checkConnection(row.kind, decryptConnection(row, d.secretsKey!), d.bases);
       const next = await markConnectionChecked(
         db,
         row.id,

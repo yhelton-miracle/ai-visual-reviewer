@@ -15,6 +15,13 @@
       "when": 1798031651646,
       "tag": "0001_phase9_tenancy",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798038187394,
+      "tag": "0002_phase9_local_cli",
+      "breakpoints": true
     }
   ]
 }

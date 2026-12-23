@@ -202,7 +202,12 @@ export async function listOpenPulls(
 
 export async function getPull(octo: RestOctokit, owner: string, name: string, n: number) {
   const { data } = await octo.rest.pulls.get({ owner, repo: name, pull_number: n });
-  return { ...toPull(data), body: data.body ?? '', baseSha: data.base.sha };
+  const state: 'open' | 'closed' | 'merged' = data.merged_at
+    ? 'merged'
+    : data.state === 'open'
+      ? 'open'
+      : 'closed';
+  return { ...toPull(data), body: data.body ?? '', baseSha: data.base.sha, state };
 }
 
 export async function branchHead(

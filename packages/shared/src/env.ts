@@ -18,6 +18,11 @@ const common = {
 const safety = {
   /** Allow preview URLs on private/loopback/metadata addresses (SSRF guard off). */
   ALLOW_PRIVATE_PREVIEW_URLS: bool,
+  /**
+   * Phase 9.8: allow connections that use CLI accounts signed in on this machine (Claude Code, Codex, gh).
+   * Personal subscriptions: only for a self-hosted instance used by the subscription's owner.
+   */
+  ALLOW_LOCAL_CLI_PROVIDERS: bool,
 };
 
 /** Resolves a phase 9.6 switch: an explicit value wins, otherwise on outside production. */

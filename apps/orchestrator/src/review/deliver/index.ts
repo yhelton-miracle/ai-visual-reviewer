@@ -58,6 +58,13 @@ export async function deliverOne(d: DeliverDeps, deliveryId: string): Promise<De
       });
     return r;
   };
+  if (row.target === 'github' && loaded.run.meta.quiet)
+    return emit(
+      await updateDelivery(d.db, row.id, {
+        status: 'skipped',
+        lastError: 'Not posted: this run was started with “Report to GitHub” off.',
+      }),
+    );
   const attempts = row.attempts + 1;
   emit(await updateDelivery(d.db, row.id, { attempts, status: 'pending', lastError: null }));
 

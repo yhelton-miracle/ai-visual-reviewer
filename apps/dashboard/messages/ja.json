@@ -576,5 +576,22 @@
   "start_repo_title": "リポジトリを追加",
   "start_repo_body": "プッシュ権限のあるリポジトリを選択。追加前に権限を確認します。",
   "start_run_title": "最初のランを開始",
-  "start_run_body": "PR を選び、プレビュー URL を確認し、計画を承認してテストを見守ります。"
+  "start_run_body": "PR を選び、プレビュー URL を確認し、計画を承認してテストを見守ります。",
+  "conn_local_title": "ご自身のサブスクリプションを使う",
+  "conn_local_subtitle": "このマシンでサインイン済みの AI CLI（Claude Code・Codex）を連携します。API キー不要で、ご自身のプランで実行します。いつでも変更・再連携・連携解除できます。",
+  "conn_api_keys_title": "または API キーを使う",
+  "conn_local_account": "このマシンのローカルアカウント",
+  "conn_local_link": "アカウントを連携",
+  "conn_local_relink": "再連携",
+  "conn_local_recheck": "サインインを再確認",
+  "conn_local_unlink": "連携解除",
+  "conn_local_unlink_confirm": "{name} の連携を解除しますか？ラン はこのアカウントを使わなくなります。CLI 側は変更されません。",
+  "conn_local_hint": "サーバーのマシンでサインイン済みの {cmd} CLI を使います。未サインインの場合は次を実行:",
+  "conn_local_docs": "セットアップガイド",
+  "conn_local_model_default": "CLI の既定",
+  "new_run_pr_number": "PR 番号で指定",
+  "new_run_report": "GitHub に報告",
+  "new_run_report_on": "PR にコミットステータスを設定し、提出時にレビューを投稿します。",
+  "new_run_report_off": "GitHub には何も書き込みません（ステータス・コメントなし）。結果はこのダッシュボードにのみ残ります。",
+  "new_run_report_closed": " この PR は {state} のため、既定で報告オフです。"
 }

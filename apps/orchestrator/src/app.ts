@@ -12,8 +12,10 @@ import {
   unsafeUrlReason,
   ViewerRole,
   type AiReviewConfig,
+  type LocalCliKind,
   type OrchestratorEnv,
 } from '@air/shared';
+import type { CheckResult } from './connections/checks.ts';
 import {
   JwtError,
   signJwt,
@@ -65,6 +67,7 @@ export interface AppDeps {
         | 'CLICKUP_CLIENT_ID'
         | 'CLICKUP_CLIENT_SECRET'
         | 'ALLOW_PRIVATE_PREVIEW_URLS'
+        | 'ALLOW_LOCAL_CLI_PROVIDERS'
         | 'MAX_ACTIVE_RUNS_PER_WORKSPACE'
         | 'MAX_RUNS_PER_DAY_PER_WORKSPACE'
       >
@@ -78,6 +81,8 @@ export interface AppDeps {
   hub?: Hub;
   integrations?: Integrations;
   logger?: boolean;
+  /** Tests: replaces the local CLI sign-in check (Phase 9.8). */
+  checkLocalCli?: (kind: LocalCliKind) => Promise<CheckResult>;
 }
 
 /** Strips credentials from a request URL before logging. */
@@ -143,11 +148,13 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; h
     return reply.code(dbOk ? 200 : 503).send({ ok: dbOk, db: dbOk, queue: !!deps.queue });
   });
 
+  const allowLocalCli = allowedUnlessProduction(env.ALLOW_LOCAL_CLI_PROVIDERS, env.NODE_ENV);
   const gitAccess = makeGitAccess({
     db,
     gh: deps.gh ?? null,
     secretsKey: env.SECRETS_ENCRYPTION_KEY,
     apiBase: env.GITHUB_API_BASE,
+    allowLocalCli,
   });
   const triggers: TriggerDeps = {
     db,
@@ -313,6 +320,7 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; h
         secretsKey: env.SECRETS_ENCRYPTION_KEY,
         githubApiBase: env.GITHUB_API_BASE,
         platformFallback,
+        allowLocalCli,
         triggers,
         // Phase 9.6 SSRF guard: previews must resolve to public addresses (unless explicitly allowed).
         ...(allowPrivatePreviews
@@ -327,6 +335,8 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; h
         secretsKey: env.SECRETS_ENCRYPTION_KEY,
         bases,
         platformFallback,
+        localCli: allowLocalCli,
+        ...(deps.checkLocalCli ? { checkLocal: deps.checkLocalCli } : {}),
         oauth: {
           slackClientId: env.SLACK_CLIENT_ID,
           slackClientSecret: env.SLACK_CLIENT_SECRET,
