@@ -23,6 +23,10 @@ const safety = {
    * Personal subscriptions: only for a self-hosted instance used by the subscription's owner.
    */
   ALLOW_LOCAL_CLI_PROVIDERS: bool,
+  /**
+   * Phase 10: allow app targets (Android/iOS/macOS): builds repo code and drives devices on this machine.
+   */
+  ALLOW_APP_TARGETS: bool,
 };
 
 /** Resolves a phase 9.6 switch: an explicit value wins, otherwise on outside production. */

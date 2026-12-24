@@ -122,6 +122,16 @@ describe('secret redaction at the model boundary (§5.25)', () => {
       'Signed in as [secret:TEST_USER_EMAIL] (pw [secret:TEST_USER_PASSWORD]) — 42 notes',
     );
   });
+  it('replaces token-shaped strings (JWTs, even cut short) without any configured secret', () => {
+    const jwt = 'eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.c2lnbmF0dXJlLXBhcnQ';
+    expect(redactText(`textbox "Address" value=localhost/users/t/1/${jwt}?app=true`, new Map())).toBe(
+      'textbox "Address" value=localhost/users/t/1/[token]?app=true',
+    );
+    expect(redactText('got “localhost/x/eyJraWQiOiI1eEFLL0lnSVRmZTNT”', new Map())).toBe(
+      'got “localhost/x/[token]”',
+    );
+    expect(redactText('eyJ is short; keyJam stays', new Map())).toBe('eyJ is short; keyJam stays');
+  });
   it('redacts every request sent to the LLM but leaves image bytes alone', async () => {
     let seen: unknown;
     const llm = redactingClient(

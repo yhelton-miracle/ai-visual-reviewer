@@ -891,6 +891,43 @@ safe and usable as a public service. Ship it as slices 9.1–9.7, one commit eac
   APIs are only exercised by the opt-in smoke script.
 - SSRF: private and metadata URLs are refused at run creation and at navigation (tests).
 
+### Phase 10: Native apps (Android, iOS, macOS)
+
+Goal: test mobile and desktop apps, not only web apps, with the same guided review (plan, briefings, live
+view, takeover, questions, feature results, final review).
+
+- **Driver:** Appium 4 with the UiAutomator2 (Android emulator), XCUITest (iOS simulator) and Mac2 (macOS
+  desktop app) drivers, installed in the repository (`apps/worker/.appium`, `APPIUM_HOME`). The worker starts
+  its own Appium server per run on a free local port.
+- **Config:** `.ai-review.yml` (or the repository's default config in Settings → "What to test") gets a
+  `target` block: `platform` (web | android | ios | macos), `build` (a shell command run in the checkout),
+  `app` (the built .apk / .app, relative to the checkout), `appId` (package or bundle id; read from the app
+  when omitted), `device` (emulator serial, AVD or simulator name), `reversePorts` (Android: `adb reverse`
+  so the emulator reaches local backends) and `resetBetweenScenarios` (clear app data before each scenario).
+- **Surfaces:** the agent tools work on a `Surface` (`WebSurface` over Playwright, `AppSurface` over
+  WebDriver). Apps take the same snapshot-and-ref contract: the page source becomes numbered lines
+  (`[e3-2] button "当日予約"`), refs go stale after each snapshot. Taps and swipes replace clicks and the
+  wheel. `hover` and `select_option` are not offered in apps; `url_matches` checks are refused.
+  `scroll` takes `left`/`right` and an optional `ref` (carousels, side-scrolling lists).
+- **Run flow:** the run checks out the commit, runs the build (trusted repositories only, minimal env, 45 min
+  limit, the last lines shown on failure), boots the emulator or simulator when needed, installs and
+  launches the app. Each scenario relaunches the app (optionally clearing its data) and records an mp4.
+  Android logcat errors (Flutter, AndroidRuntime) feed the console log.
+- **Live view:** screenshots polled while someone watches; takeover clicks become taps, drags become
+  swipes, keys go to the focused field. Tall frames fit the viewport height.
+- **Preview:** app runs have no URL; the run's preview is `app://<platform>/<appId>`.
+- **Limits:** spec generation stays web-only (it writes Playwright tests). There is no Playwright trace for
+  apps; the evidence is screenshots, the mp4 and the logs.
+- **Safety:** `ALLOW_APP_TARGETS` (allowed outside production unless set to false). Builds need a trusted
+  repository, like setup scripts. Token-shaped strings (JWTs) are scrubbed from app snapshots and from
+  everything sent to the model, since apps put access tokens in URLs a browser then shows.
+
+**Acceptance (Phase 10)**
+- A real Android run on an emulator (kiroql_app PR #277): build from the PR, plan, four features, live view,
+  questions answered, final review saved. Videos for every scenario.
+- Parsing and snapshot formatting for Android, iOS and macOS sources, token scrubbing and the per-platform
+  tool sets are unit-tested. Web runs are unchanged (all earlier tests pass).
+
 ---
 
 ## 6. Testing strategy (summary)

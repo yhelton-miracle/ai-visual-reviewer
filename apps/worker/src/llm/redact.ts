@@ -3,9 +3,21 @@ import type { LlmClient, LlmRequest } from './types.ts';
 /** Values shorter than this are not redacted (would mangle ordinary text such as "1" or "yes"). */
 const MIN_LEN = 4;
 
-/** Replaces every secret value in `text` with `[secret:NAME]`. */
+/**
+ * A JSON Web Token (or the start of one, when a UI cuts it short): base64url JSON always begins with "eyJ".
+ * Apps put access tokens in URLs (an Android app opening `…/<jwt>?app=true` in Chrome shows it in the address
+ * bar), so they reach snapshots without ever being a repo secret.
+ */
+const JWT = /eyJ[A-Za-z0-9_-]{16,}(?:\.[A-Za-z0-9_-]*){0,2}/g;
+
+/** Replaces token-shaped strings (see JWT) with `[token]`. */
+export function scrubTokens(text: string): string {
+  return text.includes('eyJ') ? text.replace(JWT, '[token]') : text;
+}
+
+/** Replaces every secret value in `text` with `[secret:NAME]`, and any token-shaped string with `[token]`. */
 export function redactText(text: string, secrets: Map<string, string>): string {
-  let out = text;
+  let out = scrubTokens(text);
   // Longest first, so a secret that contains another is replaced whole.
   for (const [name, value] of [...secrets].sort((a, b) => b[1].length - a[1].length)) {
     if (value.length < MIN_LEN) continue;
@@ -32,7 +44,6 @@ function deep(v: unknown, secrets: Map<string, string>): unknown {
  * app, e.g. "Signed in as demo@example.com") would otherwise reach the model through a snapshot.
  */
 export function redactingClient(llm: LlmClient, secrets: Map<string, string>): LlmClient {
-  if (![...secrets.values()].some((v) => v.length >= MIN_LEN)) return llm;
   return {
     create: (req, opts) => llm.create(deep(req, secrets) as LlmRequest, opts),
   };

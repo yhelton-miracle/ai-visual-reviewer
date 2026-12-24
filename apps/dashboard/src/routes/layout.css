@@ -182,6 +182,8 @@
   }
   body {
     min-height: 100dvh;
+    /* Agent text quotes URLs and tokens with no spaces: wrap them instead of overflowing cards. */
+    overflow-wrap: break-word;
     background-image: radial-gradient(var(--bg-dots) 1px, transparent 1px);
     background-size: 22px 22px;
   }

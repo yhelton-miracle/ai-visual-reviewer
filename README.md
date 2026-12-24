@@ -121,8 +121,30 @@ The full reference is in [IMPLEMENTATION_PLAN.md §3.1](docs/IMPLEMENTATION_PLAN
 In the dashboard, open **Settings → your repo**:
 
 - **Secrets:** set `TEST_USER_EMAIL` and the other secrets the config names. Values are encrypted at rest and write-only. The AI only ever sees their names.
-- **Trust:** turn it on only if the repo's `auth.setupScript` should run inside workers.
+- **Trust:** turn it on only if the repo's `auth.setupScript` or app build command should run inside workers.
 - **Test connection:** checks the GitHub App installation, `SLACK_BOT_TOKEN` (needs `chat:write`, `channels:read` and `groups:read`, and the bot must be invited to the channel) and `CLICKUP_API_TOKEN`. Both tokens live **only** on the orchestrator.
+
+### Mobile and desktop apps
+
+Besides web apps, a run can drive a native app: Android (emulator), iOS (simulator) or macOS. Set it in
+**Settings → your repo → What to test**, or in `.ai-review.yml`:
+
+```yaml
+target:
+  platform: android            # web | android | ios | macos
+  build: flutter build apk --debug   # runs in the checkout (trusted repositories only)
+  app: build/app/outputs/flutter-apk/app-debug.apk
+  appId: com.example.app       # optional: read from the app when omitted
+  device: emulator-5554        # emulator serial / AVD, simulator name or UDID
+  reversePorts: [80]           # Android: lets the emulator reach backends on this machine
+  resetBetweenScenarios: false # true clears app data before each scenario
+```
+
+The worker needs the platform tools: the Android SDK (`adb`, `emulator`) and a JDK for Android, Xcode for
+iOS and macOS. Appium and its drivers come with the repository (`pnpm install`, then
+`APPIUM_HOME=apps/worker/.appium npx appium driver install uiautomator2|xcuitest|mac2`). macOS apps need
+the Accessibility permission for the Appium host process (System Settings → Privacy & Security).
+Set `ALLOW_APP_TARGETS=false` to turn app runs off. Spec generation is available for web runs only.
 
 ### 5. No GitHub Deployments? Trigger runs from CI
 

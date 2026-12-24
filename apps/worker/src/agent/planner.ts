@@ -27,6 +27,26 @@ export class PlannerError extends Error {}
 
 const esc = (s: string) => s.replace(/<\/(\w+)>/g, '<\\/$1>');
 
+/** Phase 10: how scenarios start and what the agent can do on each platform. */
+export function platformNote(p: 'web' | 'android' | 'ios' | 'macos'): string {
+  if (p === 'web') return 'web app in a browser (desktop viewport)';
+  const name = {
+    android: 'Android app on an emulator',
+    ios: 'iOS app on a simulator',
+    macos: 'macOS desktop app',
+  }[p];
+  return [
+    `native ${name}. There are no URLs: set every startPath to "/" (the app is relaunched at its start`,
+    'screen; its data, including a login, is kept between scenarios) or to a deep link the diff defines.',
+    'The agent taps, types, swipes and presses device keys; write steps with the on-screen labels.',
+    'When the app opens a browser or another app, expect what that screen shows, never URL text or query',
+    'parameters (the agent cannot read a full URL there).',
+    p === 'macos' ? 'Window size matters for layout changes: say so in the steps when it does.' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
 /** The user message: everything the planner knows about the change, in tagged sections. */
 export function plannerPrompt(i: PlannerInput): string {
   const d = i.diff;
@@ -36,6 +56,7 @@ export function plannerPrompt(i: PlannerInput): string {
   return [
     '<planner-request>',
     `<app-description>${esc(i.config.app.description || '(none given)')}</app-description>`,
+    `<platform>${platformNote(i.config.target.platform)}</platform>`,
     `<branch>${esc(i.branch)}</branch>`,
     i.prTitle ? `<pr-title>${esc(i.prTitle)}</pr-title>` : '',
     i.prBody ? `<pr-body>\n${esc(i.prBody.slice(0, 8000))}\n</pr-body>` : '',

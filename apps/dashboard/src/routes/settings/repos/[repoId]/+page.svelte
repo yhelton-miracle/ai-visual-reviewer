@@ -13,6 +13,7 @@
   import { m } from '#lib/paraglide/messages.js';
   import { api } from '#lib/review/labels.ts';
   import SecurityCard from '#lib/components/settings/SecurityCard.svelte';
+  import PlatformCard from '#lib/components/settings/PlatformCard.svelte';
   import type { PageProps } from './$types';
 
   type Check = { ok: boolean; configured: boolean; detail: string };
@@ -143,12 +144,15 @@
     {#if error}<p class="border-t border-border px-4 py-2 text-sm text-fail">{error}</p>{/if}
   </section>
 
+  <PlatformCard repoId={r.id} target={r.target} trusted={r.trusted} admin={data.admin} />
+
   <SecurityCard
     repoId={r.id}
     trusted={r.trusted}
     secrets={r.secrets}
     expected={r.expectedSecrets}
     setupScript={r.setupScript}
+    buildCommand={r.target?.build ?? null}
     admin={data.admin}
   />
 </div>

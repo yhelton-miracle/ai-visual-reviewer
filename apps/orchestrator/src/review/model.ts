@@ -109,10 +109,22 @@ export async function buildReviewReport(
   };
 }
 
+/** Run states whose review can be submitted (the submit route refuses the rest with 409). */
+export const SUBMITTABLE = new Set(['awaiting_review', 'completed']);
+
 /** Why the review can't be submitted yet (§5.24). */
-export async function submitIssues(db: Db, runId: string): Promise<SubmitIssue[]> {
+export async function submitIssues(db: Db, runId: string, runStatus?: string): Promise<SubmitIssue[]> {
   const [features, feedback] = await Promise.all([listFeatures(db, runId), listFeedback(db, runId)]);
   const issues: SubmitIssue[] = [];
+  if (runStatus && !SUBMITTABLE.has(runStatus)) {
+    issues.push({
+      code: 'run_active',
+      message: ['running', 'paused'].includes(runStatus)
+        ? 'Testing is still running. On the run page, choose “Go to final review” to finish it first.'
+        : `This run is ${runStatus.replaceAll('_', ' ')}, so its review can't be submitted.`,
+      featureId: null,
+    });
+  }
   for (const f of features) {
     if (TESTED.has(f.status) && !f.outcome) {
       issues.push({ code: 'missing_outcome', message: `“${f.title}” needs an outcome.`, featureId: f.id });

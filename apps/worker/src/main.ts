@@ -39,6 +39,7 @@ const deps: JobDeps = {
   executorModel: env.EXECUTOR_MODEL,
   serverFeatures: !env.LLM_SCRIPT,
   allowSetupScripts: allowedUnlessProduction(env.ALLOW_SETUP_SCRIPTS, env.NODE_ENV),
+  allowAppTargets: allowedUnlessProduction(env.ALLOW_APP_TARGETS, env.NODE_ENV),
   ...(allowedUnlessProduction(env.ALLOW_PRIVATE_PREVIEW_URLS, env.NODE_ENV)
     ? {}
     : { netGuard: new NetGuard() }),

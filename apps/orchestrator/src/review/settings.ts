@@ -10,7 +10,7 @@ import {
   updateRepo,
   type Db,
 } from '@air/db';
-import { parseConfigObject, type AiReviewConfig } from '@air/shared';
+import { AiReviewConfig, parseConfigObject } from '@air/shared';
 import type { Integrations } from './integrations.ts';
 import type { IntegrationResolver } from '../connections/resolver.ts';
 
@@ -123,6 +123,8 @@ export function settingsRoutes(
       expectedSecrets: cfg.auth.secrets,
       report: cfg.report,
       review: cfg.review,
+      // Phase 10: the platform saved for this repository (used when the commit has no .ai-review.yml).
+      target: parseConfigObject(repo.defaultConfig ?? { version: 1 }).target,
       server: { github: d.githubAvailable, slack: !!d.integrations.slack, clickup: !!d.integrations.clickup },
     };
   });
@@ -164,6 +166,24 @@ export function settingsRoutes(
     const repo = await updateRepo(d.db, p.data.repoId, { trusted: b.data.trusted });
     d.log?.info({ repoId: repo.id, trusted: repo.trusted, by: b.data.login }, 'repository trust changed');
     return { trusted: repo.trusted };
+  });
+
+  /** Phase 10: what this repository is tested on (web, or a native app), kept in its default config. */
+  internal.put('/repos/:repoId/target', async (req, reply) => {
+    const p = Params.safeParse(req.params);
+    const b = Login.extend({ target: AiReviewConfig.shape.target }).safeParse(req.body);
+    if (!p.success || !b.success)
+      return reply.code(400).send({ error: b.error?.issues[0]?.message ?? 'invalid request' });
+    const repo = await getRepo(d.db, p.data.repoId);
+    if (!repo) return reply.code(404).send({ error: 'repo not found' });
+    const base = (repo.defaultConfig as Record<string, unknown> | null) ?? { version: 1 };
+    const next = parseConfigObject({ ...base, target: b.data.target });
+    await updateRepo(d.db, repo.id, { defaultConfig: { ...base, target: next.target } });
+    d.log?.info(
+      { repoId: repo.id, platform: next.target.platform, by: b.data.login },
+      'repository target changed',
+    );
+    return { target: next.target };
   });
 
   const SecretParams = Params.extend({ name: z.string().regex(/^[A-Z][A-Z0-9_]{0,63}$/) });

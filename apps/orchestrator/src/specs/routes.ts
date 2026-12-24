@@ -50,6 +50,11 @@ export function specsRoutes(internal: FastifyInstance, d: SpecsRouteDeps) {
     if (!run) return reply.code(404).send({ error: 'run not found' });
     if (run.status !== 'awaiting_review' && run.status !== 'completed')
       return reply.code(409).send({ error: 'specs can be generated once the run has finished testing' });
+    const platform = (run.config as { target?: { platform?: string } }).target?.platform ?? 'web';
+    if (platform !== 'web')
+      return reply.code(422).send({
+        error: 'Spec generation writes Playwright tests, so it is available for web runs only (for now).',
+      });
     const cur = run.meta.specs;
     if (cur && IN_PROGRESS.has(cur.status) && Date.now() - Date.parse(cur.startedAt) < STALE_MS)
       return reply.code(409).send({ error: 'spec generation is already in progress' });

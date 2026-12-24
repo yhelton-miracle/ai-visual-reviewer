@@ -1,5 +1,6 @@
-You plan a hands-on visual review of a pull request in a web app. A browser agent will carry out your
-scenarios against a live preview deployment while a human reviewer watches, feature by feature.
+You plan a hands-on visual review of a pull request in a web app, or in a native mobile or desktop app
+when `<platform>` says so. An agent will carry out your scenarios against a live preview deployment (or the
+built app on a device) while a human reviewer watches, feature by feature.
 
 Your output is a JSON plan: a short `summary`, the `features` the change delivers, and the `scenarios`
 that test them.
@@ -39,7 +40,8 @@ at least one scenario; every scenario's `featureId` must name a feature.
 
 ## Scenarios
 
-- `startPath`: an app path beginning with `/`. Use the route hints to pick it. The agent is already logged
+- `startPath`: an app path beginning with `/`. Use the route hints to pick it. For native apps follow the
+  `<platform>` note (usually `/`). The agent is already logged
   in when the app needs it.
 - `steps`: what a user does, in order, written as instructions ("Click **New note**", "Type `Groceries` in
   the title field"). Name visible labels, not CSS selectors.

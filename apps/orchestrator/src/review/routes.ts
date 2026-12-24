@@ -45,6 +45,7 @@ import {
   loadRun,
   resolveDestinations,
   submitIssues,
+  SUBMITTABLE,
   type ReviewContext,
 } from './model.ts';
 
@@ -254,7 +255,7 @@ export function reviewRoutes(internal: FastifyInstance, d: ReviewRouteDeps) {
         mentionOnChangesRequested: sl.mentionOnChangesRequested,
       }),
       clickup: targets.map((t) => ({ taskId: t.taskId, body: toClickupMarkdown(report, t.featureIds) })),
-      issues: await submitIssues(d.db, runId),
+      issues: await submitIssues(d.db, runId, loaded.run.status),
     };
     return res;
   });
@@ -267,7 +268,7 @@ export function reviewRoutes(internal: FastifyInstance, d: ReviewRouteDeps) {
     const loaded = await loadRun(d.db, runId);
     if (!loaded) return reply.code(404).send({ error: 'run not found' });
     const { run, cfg } = loaded;
-    if (!['awaiting_review', 'completed'].includes(run.status)) {
+    if (!SUBMITTABLE.has(run.status)) {
       return reply.code(409).send({ error: `a run that is ${run.status} cannot be submitted` });
     }
     const issues = await submitIssues(d.db, runId);

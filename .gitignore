@@ -12,3 +12,4 @@ playwright-report
 src/lib/paraglide
 .playwright-mcp/
 .specgen/
+.appium/

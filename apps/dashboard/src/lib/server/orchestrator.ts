@@ -65,6 +65,18 @@ async function call<T extends z.ZodType>(
 const json = (method: string, body: unknown): RequestInit => ({ method, body: JSON.stringify(body) });
 const r = (id: string) => `/runs/${encodeURIComponent(id)}`;
 
+/** Phase 10: what a repository is tested on (web, or a native app through Appium). */
+export const AppTarget = z.object({
+  platform: z.enum(['web', 'android', 'ios', 'macos']),
+  build: z.string().optional(),
+  app: z.string().optional(),
+  appId: z.string().optional(),
+  device: z.string().optional(),
+  reversePorts: z.array(z.number()),
+  resetBetweenScenarios: z.boolean(),
+});
+export type AppTarget = z.infer<typeof AppTarget>;
+
 const Check = z.object({ ok: z.boolean(), configured: z.boolean(), detail: z.string() });
 export const RepoSettings = z.object({
   id: z.string(),
@@ -77,6 +89,7 @@ export const RepoSettings = z.object({
   expectedSecrets: z.array(z.string()),
   report: z.record(z.string(), z.unknown()),
   review: z.record(z.string(), z.unknown()),
+  target: AppTarget,
   server: z.object({ github: z.boolean(), slack: z.boolean(), clickup: z.boolean() }),
 });
 export type RepoSettings = z.infer<typeof RepoSettings>;
@@ -230,6 +243,18 @@ export const Preflight = z.object({
   baseSha: z.string().nullable(),
   previewUrl: z.string().nullable(),
   previewSource: z.string().nullable(),
+  /** Phase 10: web, or a native app built and driven on a device (`target` describes it). */
+  platform: z.enum(['web', 'android', 'ios', 'macos']).default('web'),
+  target: z
+    .object({
+      build: z.string().nullable(),
+      app: z.string().nullable(),
+      appId: z.string().nullable(),
+      device: z.string().nullable(),
+      problem: z.string().nullable(),
+    })
+    .nullable()
+    .default(null),
   warnings: z.array(z.string()),
   ai: z.object({
     ready: z.boolean(),
@@ -493,6 +518,12 @@ export const orchestrator = {
       `/repos/${encodeURIComponent(repoId)}`,
       z.object({ trusted: z.boolean() }),
       json('PATCH', { trusted, login }),
+    ),
+  setTarget: (repoId: string, target: unknown, login: string) =>
+    call(
+      `/repos/${encodeURIComponent(repoId)}/target`,
+      z.object({ target: AppTarget }),
+      json('PUT', { target, login }),
     ),
   setSecret: (repoId: string, name: string, value: string, login: string) =>
     call(

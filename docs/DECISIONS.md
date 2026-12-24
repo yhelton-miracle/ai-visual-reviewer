@@ -617,3 +617,30 @@ Non-obvious choices made while implementing `IMPLEMENTATION_PLAN.md`, newest las
     It keeps the newest 20 notes, each clipped to 500 characters, so prompts stay small. Nothing new
     reaches the model: these texts were already sent in the scenario they were given in, and the secret
     redaction applies to them the same way.
+
+### 10 Native app targets
+
+- **Appium, not a custom driver per platform.** One WebDriver API covers the Android emulator
+  (UiAutomator2), the iOS simulator (XCUITest) and macOS apps (Mac2, through the Accessibility API). The
+  drivers are installed in the repository (`apps/worker/.appium`) so a worker needs no global setup beyond
+  the platform SDKs (Android SDK, Xcode).
+- **App runs reuse the web contract.** The agent sees the same kind of numbered snapshot and acts by ref,
+  so the prompts, the approval gate, recording and the guided review are shared. Only the surface differs.
+- **`app://<platform>/<appId>` as the preview URL.** Runs keep a required preview URL. App runs skip
+  deployment detection, the URL denylist and the SSRF check, which only make sense for http(s).
+- **Builds run only for trusted repositories,** with a minimal environment (no worker secrets) and a
+  45-minute limit, for the same reason as setup scripts: the build command is repository code.
+- **Videos are mp4** (the device's own screen recording) and apps have no Playwright trace.
+- **Spec generation is web-only** for now: it writes Playwright tests.
+- **Token scrubbing at the model boundary.** The first Android run showed why: the app opened Chrome with
+  the user's access token in the URL, and the address bar reached the snapshot. Any `eyJ…` (JWT) string is
+  now replaced with `[token]` when the app source is parsed and again before any request reaches the model.
+  Repository secrets are still redacted by value as before.
+- **Found by the first real app run (kiroql_app PR #277, Android emulator, Claude Code subscription):**
+  - A portrait phone frame filled the panel width and was cut off; tall frames now fit the viewport height.
+  - Text checks right after a tap that opens another app (a browser) failed before the screen was drawn.
+    App text checks now wait up to 4 seconds for the text.
+  - The agent could not swipe a carousel sideways. `scroll` now takes `left`/`right` and an optional `ref`.
+  - The agent asked the reviewer to read full URLs in the browser. Planner and executor prompts now say to
+    check what the opened screen shows instead of URL text.
+  - Long unbroken strings (URLs) overflowed result cards; long words now wrap.

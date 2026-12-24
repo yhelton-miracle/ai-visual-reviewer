@@ -10,6 +10,7 @@
     Check,
     Sparkles,
     Globe,
+    Smartphone,
     TriangleAlert,
     CircleCheck,
     CircleAlert,
@@ -41,6 +42,15 @@
     title: string;
     previewUrl: string | null;
     previewSource: string | null;
+    /** Phase 10: web, or a native app built and driven on a device. */
+    platform: 'web' | 'android' | 'ios' | 'macos';
+    target: {
+      build: string | null;
+      app: string | null;
+      appId: string | null;
+      device: string | null;
+      problem: string | null;
+    } | null;
     warnings: string[];
     ai: {
       ready: boolean;
@@ -144,7 +154,7 @@
       const r = await api<{ runId: string }>('/api/runs/start', 'POST', {
         repoId: repo.id,
         ...(pre.prNumber ? { prNumber: pre.prNumber } : { branch: pre.branch }),
-        ...(previewUrl.trim() ? { previewUrl: previewUrl.trim() } : {}),
+        ...(previewUrl.trim() && !isApp ? { previewUrl: previewUrl.trim() } : {}),
         report,
       });
       await goto(`/runs/${r.runId}/plan`);
@@ -163,7 +173,9 @@
     if (pre && !reportTouched) report = !pre.prState || pre.prState === 'open';
   });
   let prInput = $state('');
-  const urlOk = $derived(/^https?:\/\/\S+$/.test(previewUrl.trim()));
+  const isApp = $derived(!!pre && pre.platform !== 'web');
+  const urlOk = $derived(isApp ? !pre?.target?.problem : /^https?:\/\/\S+$/.test(previewUrl.trim()));
+  const PLATFORM_LABEL = { web: 'Web', android: 'Android', ios: 'iOS', macos: 'macOS' } as const;
 </script>
 
 <div class="mx-auto grid max-w-3xl gap-6 px-4 py-8 sm:px-6">
@@ -367,25 +379,48 @@
             </div>
           </div>
 
-          <label class="grid gap-1.5 text-sm font-medium">
-            <span class="flex items-center gap-1.5">
-              <Globe class="h-4 w-4 text-brand" />{m.new_run_preview()}
-            </span>
-            <input
-              class="input font-mono text-sm"
-              type="url"
-              placeholder="https://…"
-              bind:value={previewUrl}
-              data-testid="preview-url"
-            />
-            {#if pre.previewSource && pre.previewSource !== 'manual' && previewUrl === pre.previewUrl}
-              <span class="flex items-center gap-1 text-xs font-normal text-pass">
-                <CircleCheck class="h-3.5 w-3.5" />{m.new_run_preview_detected({ source: pre.previewSource })}
+          {#if isApp && pre.target}
+            <div class="grid gap-1.5 rounded-xl bg-surface-2 px-3 py-2.5 text-sm" data-testid="app-target">
+              <span class="flex items-center gap-1.5 font-medium">
+                <Smartphone class="h-4 w-4 text-brand" />{m.new_run_app({
+                  platform: PLATFORM_LABEL[pre.platform],
+                })}
               </span>
-            {:else if !previewUrl}
-              <span class="text-xs font-normal text-warn">{m.new_run_preview_missing()}</span>
-            {/if}
-          </label>
+              <span class="font-mono text-xs break-all text-muted">
+                {pre.target.appId ?? pre.target.app ?? ''}{pre.target.device ? ` · ${pre.target.device}` : ''}
+              </span>
+              {#if pre.target.build}
+                <span class="text-xs text-muted">
+                  {m.new_run_app_build()} <code class="font-mono">{pre.target.build}</code>
+                </span>
+              {/if}
+              {#if pre.target.problem}
+                <span class="text-xs text-fail" role="alert">{pre.target.problem}</span>
+              {/if}
+            </div>
+          {:else}
+            <label class="grid gap-1.5 text-sm font-medium">
+              <span class="flex items-center gap-1.5">
+                <Globe class="h-4 w-4 text-brand" />{m.new_run_preview()}
+              </span>
+              <input
+                class="input font-mono text-sm"
+                type="url"
+                placeholder="https://…"
+                bind:value={previewUrl}
+                data-testid="preview-url"
+              />
+              {#if pre.previewSource && pre.previewSource !== 'manual' && previewUrl === pre.previewUrl}
+                <span class="flex items-center gap-1 text-xs font-normal text-pass">
+                  <CircleCheck class="h-3.5 w-3.5" />{m.new_run_preview_detected({
+                    source: pre.previewSource,
+                  })}
+                </span>
+              {:else if !previewUrl}
+                <span class="text-xs font-normal text-warn">{m.new_run_preview_missing()}</span>
+              {/if}
+            </label>
+          {/if}
 
           <div class="flex items-center justify-between gap-3 rounded-xl bg-surface-2 px-3 py-2.5 text-sm">
             <span class="flex items-center gap-2">

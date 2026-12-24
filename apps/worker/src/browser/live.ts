@@ -1,13 +1,10 @@
 import type { CDPSession } from 'playwright';
 import type { ClientMessage, FrameMeta } from '@air/shared';
 import type { BrowserSession, ScenarioPage } from './session.ts';
+import type { LiveFeed, LiveSink } from '../surface/types.ts';
 
+export type { LiveSink };
 type InputMsg = Extract<ClientMessage, { type: 'input.mouse' | 'input.wheel' | 'input.key' }>;
-
-export interface LiveSink {
-  frame(jpeg: Uint8Array): void;
-  meta(meta: FrameMeta): void;
-}
 
 const MOUSE_TYPE = { move: 'mouseMoved', down: 'mousePressed', up: 'mouseReleased' } as const;
 
@@ -16,7 +13,7 @@ const MOUSE_TYPE = { move: 'mouseMoved', down: 'mousePressed', up: 'mouseRelease
  * One CDP session per page; re-attaches when the session switches scenario pages. The screencast only
  * runs while someone is watching.
  */
-export class LiveView {
+export class LiveView implements LiveFeed {
   private cdp: CDPSession | null = null;
   private sp: ScenarioPage | null = null;
   private watching = false;

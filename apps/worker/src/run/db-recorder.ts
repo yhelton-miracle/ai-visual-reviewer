@@ -131,9 +131,11 @@ export class DbRecorder implements Recorder {
       patch.traceKey = key;
     }
     if (files.videoPath) {
-      const key = `runs/${this.runId}/scenarios/${scenarioId}/video.webm`;
+      // Browser runs record WebM (Playwright); app runs record MP4 (Appium).
+      const mp4 = files.videoPath.endsWith('.mp4');
+      const key = `runs/${this.runId}/scenarios/${scenarioId}/video.${mp4 ? 'mp4' : 'webm'}`;
       const buf = await readFile(files.videoPath).catch(() => null);
-      if (buf) this.uploads.push(() => storage.put(key, buf, 'video/webm'));
+      if (buf) this.uploads.push(() => storage.put(key, buf, mp4 ? 'video/mp4' : 'video/webm'));
       patch.videoKey = key;
     }
     if (patch.traceKey || patch.videoKey) await updateScenario(this.db, scenarioId, patch);

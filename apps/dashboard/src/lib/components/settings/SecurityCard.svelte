@@ -20,6 +20,7 @@
     secrets: initialSecrets,
     expected,
     setupScript,
+    buildCommand = null,
     admin,
   }: {
     repoId: string;
@@ -27,6 +28,8 @@
     secrets: string[];
     expected: string[];
     setupScript: string | null;
+    /** Phase 10: the app build command (target.build), which also needs trust. */
+    buildCommand?: string | null;
     admin: boolean;
   } = $props();
 
@@ -108,7 +111,11 @@
     <div class="min-w-0 flex-1">
       <div class="font-medium">{trusted ? m.sec_trusted() : m.sec_untrusted()}</div>
       <p class="mt-0.5 text-sm text-muted">
-        {setupScript ? m.sec_trust_detail({ script: setupScript }) : m.sec_trust_no_script()}
+        {setupScript
+          ? m.sec_trust_detail({ script: setupScript })
+          : buildCommand
+            ? m.sec_trust_build_only()
+            : m.sec_trust_no_script()}
       </p>
     </div>
     {#if admin}

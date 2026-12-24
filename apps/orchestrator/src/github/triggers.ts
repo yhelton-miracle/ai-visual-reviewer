@@ -200,7 +200,12 @@ export async function startWithPreview(
   run: RunRow,
   previewUrl: string,
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
-  if (previewUrlDenied(previewUrl, d.denylist)) {
+  // Phase 10: app runs carry a stand-in app:// URL; the denylist only guards real (web) preview URLs.
+  const appRun =
+    (run.config as { target?: { platform?: string } }).target?.platform !== undefined &&
+    (run.config as { target: { platform: string } }).target.platform !== 'web' &&
+    previewUrl.startsWith('app://');
+  if (!appRun && previewUrlDenied(previewUrl, d.denylist)) {
     await updateRun(d.db, run.id, {
       status: 'failed',
       error: `Preview URL ${previewUrl} is on the production denylist`,

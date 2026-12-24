@@ -10,6 +10,9 @@ import { installOverlayScript } from './overlay.ts';
 import { RefTracker } from './snapshot.ts';
 import type { NetGuard } from './net-guard.ts';
 import { VIEWPORT } from './viewport.ts';
+import { WebSurface } from './web-surface.ts';
+import { LiveView } from './live.ts';
+import type { LiveFeed, LiveSink, RunSession, Surface } from '../surface/types.ts';
 
 export { VIEWPORT };
 
@@ -94,7 +97,8 @@ export interface ScenarioPage {
  * One browser per run, one BrowserContext per scenario (video + trace), shared storageState from the
  * optional auth setup (§5.1).
  */
-export class BrowserSession {
+export class BrowserSession implements RunSession {
+  readonly platform = 'web' as const;
   private browser: Browser | null = null;
   private storageState: Awaited<ReturnType<BrowserContext['storageState']>> | undefined;
   private root = '';
@@ -244,6 +248,23 @@ export class BrowserSession {
     });
     this.setCurrent(sp);
     return sp;
+  }
+
+  async newScenario(key: string): Promise<Surface> {
+    return new WebSurface(await this.newScenarioPage(key), this.opts.previewUrl);
+  }
+
+  closeScenario(s: Surface) {
+    if (!(s instanceof WebSurface)) throw new Error('not a web surface');
+    return this.closeScenarioPage(s.sp);
+  }
+
+  get currentSurface(): Surface | null {
+    return this.current ? new WebSurface(this.current, this.opts.previewUrl) : null;
+  }
+
+  live(sink: LiveSink): LiveFeed {
+    return new LiveView(this, sink);
   }
 
   /** Stops tracing and closes the context. Returns trace and video paths. */

@@ -1,4 +1,4 @@
-import { resolve, sep } from 'node:path';
+import { isAbsolute, resolve, sep } from 'node:path';
 import {
   addRunUsage,
   getRepo,
@@ -47,6 +47,8 @@ export interface JobDeps {
   serverFeatures: boolean;
   /** Phase 9.6: run trusted repos' auth setup scripts at all (default true). */
   allowSetupScripts?: boolean;
+  /** Phase 10: test native apps (build repo code, drive local devices). Default false. */
+  allowAppTargets?: boolean;
   /** Phase 9.6: block browser requests to private addresses (absent = allowed). */
   netGuard?: NetGuard;
   /** Phase 9.5: per-repo provider, key and models. Without it every run uses `llm` and the env models. */
@@ -205,8 +207,53 @@ export async function runPlanJob(d: JobDeps, runId: string, signal?: AbortSignal
 /** Resolves the setup script inside the checkout, refusing paths that escape it. */
 export function resolveInside(dir: string, rel: string): string {
   const p = resolve(dir, rel);
-  if (p !== dir && !p.startsWith(dir + sep)) throw new Error(`setup script ${rel} is outside the repository`);
+  if (p !== dir && !p.startsWith(dir + sep)) throw new Error(`${rel} is outside the repository`);
   return p;
+}
+
+/**
+ * Phase 10: what an app run needs before it starts. Building runs repository code, so it needs a trusted
+ * repository; the app path must stay inside the checkout unless the repository is trusted.
+ */
+export async function prepareAppTarget(
+  d: JobDeps,
+  run: RunRow,
+  repo: RepoRow,
+  config: AiReviewConfig,
+  co: Checkout | null,
+  setCheckout: (c: Checkout) => void,
+): Promise<{ appPath?: string; build?: { command: string; cwd: string } }> {
+  const t = config.target;
+  if (t.platform === 'web') return {};
+  if (!d.allowAppTargets)
+    throw new Error(
+      'App testing is disabled on this server (ALLOW_APP_TARGETS). Ask the operator to enable it.',
+    );
+  if (t.build && !repo.trusted)
+    throw new Error(
+      '`target.build` runs repository code: mark this repository trusted in AI Visual Reviewer settings to build and test the app.',
+    );
+  const needsCheckout = Boolean(t.build) || Boolean(t.app && !isAbsolute(t.app));
+  if (needsCheckout && !co) {
+    co = await checkout({
+      ...(await repoAccess(d, repo)),
+      headSha: run.headSha,
+      baseBranch: config.app.baseBranch,
+    });
+    setCheckout(co);
+  }
+  let appPath: string | undefined;
+  if (t.app) {
+    if (isAbsolute(t.app)) {
+      if (!repo.trusted)
+        throw new Error('`target.app` may be an absolute path only for trusted repositories.');
+      appPath = t.app;
+    } else appPath = resolveInside(co!.dir, t.app);
+  }
+  return {
+    ...(appPath ? { appPath } : {}),
+    ...(t.build ? { build: { command: t.build, cwd: co!.dir } } : {}),
+  };
 }
 
 /** execute_run: live, guided run of the approved plan, persisted through DbRecorder. */
@@ -262,6 +309,18 @@ export async function runExecuteJob(d: JobDeps, runId: string, signal?: AbortSig
     }
   }
 
+  // Phase 10: app targets build in the checkout and install the result on a local device.
+  let app: { appPath?: string; build?: { command: string; cwd: string } };
+  try {
+    app = await prepareAppTarget(d, run, repo, config, co, (c) => (co = c));
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    await setRunStatus(d.db, runId, 'failed', { error: msg });
+    await syncCheck(d, run, repo, 'failed', msg);
+    await co?.dispose();
+    return 'failed';
+  }
+
   const uploads = new UploadQueue(4, (e) => d.log.warn({ err: e, runId }, 'upload failed'));
   const recorder = new DbRecorder(d.db, runId, d.storage, uploads);
   const token = signJwt({ kind: 'worker', runId }, d.workerSecret, WORKER_TOKEN_TTL_SEC);
@@ -289,6 +348,7 @@ export async function runExecuteJob(d: JobDeps, runId: string, signal?: AbortSig
       headless: d.headless,
       secrets,
       ...(setupScriptPath ? { setupScriptPath } : {}),
+      ...app,
       serverFeatures: ai.serverFeatures,
       ...(d.netGuard ? { netGuard: d.netGuard } : {}),
       sinks: [statusSink],

@@ -1,11 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { settle } from '../browser/settle.ts';
 import { z } from 'zod';
-import { originAllowed, Risk as RiskEnum, type CheckResult, type Risk } from '@air/shared';
-import type { ScenarioPage } from '../browser/session.ts';
-import { stableLocator } from '../browser/locator.ts';
-import { clearHighlight, highlight } from '../browser/overlay.ts';
-import { StaleRefError, type RefElement } from '../browser/snapshot.ts';
+import { originAllowed, Risk as RiskEnum, type CheckResult, type Platform, type Risk } from '@air/shared';
+import { StaleRefError } from '../browser/snapshot.ts';
+import { resolveUrl } from '../browser/web-surface.ts';
+import type { CheckKind, Surface, SurfaceAction, SurfaceElement } from '../surface/types.ts';
 import type { RunController } from '../run/controller.ts';
 import type { LlmTool } from '../llm/types.ts';
 
@@ -35,7 +33,10 @@ export const ToolInputs = {
   press_key: z.object({ key: z.string().max(40).describe('e.g. "Enter", "Escape", "Tab"'), reason, risk }),
   hover: z.object({ ref, reason }),
   scroll: z.object({
-    direction: z.enum(['up', 'down']),
+    direction: z.enum(['up', 'down', 'left', 'right']),
+    ref: ref
+      .optional()
+      .describe('scroll inside this element (a carousel, a side-scrolling list); omit for the whole screen'),
     amount: z.number().int().min(50).max(5000).default(600),
     reason,
   }),
@@ -73,7 +74,7 @@ const DESCRIPTIONS: Record<ToolName, string> = {
   select_option: 'Select an option in a <select> by value or label.',
   press_key: 'Press a keyboard key on the focused element.',
   hover: 'Hover an element.',
-  scroll: 'Scroll the page.',
+  scroll: 'Scroll the page, or with ref the element under it (left/right for side-scrolling content).',
   wait_for: 'Wait until text appears (or just wait) up to timeoutMs.',
   check:
     'Deterministic assertion. Use one for every expected result. Kinds: text_visible(expected text), element_visible(ref), element_value(ref, expected value), url_matches(expected regex), element_count(role, name?, expected number).',
@@ -93,11 +94,28 @@ export const MUTATING: ReadonlySet<ToolName> = new Set([
   'scroll',
 ]);
 
-export function toolDefinitions(): LlmTool[] {
-  return (Object.keys(ToolInputs) as ToolName[]).map((name) => {
+/** Descriptions that differ when the agent drives a native app (Phase 10). */
+const APP_DESCRIPTIONS: Partial<Record<ToolName, string>> = {
+  snapshot:
+    'List the elements on the current app screen with refs. Mutating tools return a fresh snapshot automatically.',
+  navigate:
+    'Open a deep link (for example "myapp://orders/1"), or "/" to relaunch the app at its start screen.',
+  click: 'Tap an element by ref.',
+  fill: 'Tap a text field and type a value (replaces its text).',
+  press_key:
+    'Press a device key: "Back" (Android), "Home", "Enter". On macOS also "Escape", "Tab" or a shortcut like "cmd+w".',
+  scroll:
+    'Swipe to scroll the screen; with ref, swipe inside that element. left/right swipe sideways (carousels, pagers): "right" shows the next item.',
+  check:
+    'Deterministic assertion. Use one for every expected result. Kinds: text_visible(expected text), element_visible(ref), element_value(ref, expected value), element_count(role = element type from the snapshot, name?, expected number). url_matches is not available in apps.',
+};
+
+export function toolDefinitions(platform: Platform = 'web'): LlmTool[] {
+  return toolsFor(platform).map((name) => {
     const schema = z.toJSONSchema(ToolInputs[name], { io: 'input' }) as Record<string, unknown>;
     delete schema.$schema;
-    return { name, description: DESCRIPTIONS[name], input_schema: schema as LlmTool['input_schema'] };
+    const description = (platform !== 'web' && APP_DESCRIPTIONS[name]) || DESCRIPTIONS[name];
+    return { name, description, input_schema: schema as LlmTool['input_schema'] };
   });
 }
 
@@ -105,7 +123,7 @@ export function toolDefinitions(): LlmTool[] {
 
 export interface ToolContext {
   ctl: RunController;
-  sp: ScenarioPage;
+  surface: Surface;
   scenarioId: string;
   previewUrl: string;
   allowedOrigins: string[];
@@ -164,27 +182,6 @@ function verb(tool: string): string {
   );
 }
 
-async function shot(sp: ScenarioPage): Promise<Buffer | null> {
-  try {
-    return await sp.page.screenshot({ type: 'jpeg', quality: 70, timeout: 5000 });
-  } catch {
-    return null;
-  }
-}
-
-async function freshSnapshot(sp: ScenarioPage): Promise<string> {
-  try {
-    await settle(sp.page, 1500);
-    return (await sp.refs.snapshot(sp.page)).text;
-  } catch (e) {
-    return `(snapshot failed: ${(e as Error).message})`;
-  }
-}
-
-function resolveUrl(path: string, previewUrl: string): URL {
-  return /^https?:\/\//i.test(path) ? new URL(path) : new URL(path, previewUrl);
-}
-
 /** Executes one tool call. Mutating tools pass through the gate (§5.5) and are recorded as actions. */
 export async function executeTool(ctx: ToolContext, name: string, rawInput: unknown): Promise<ToolOutcome> {
   if (!(name in ToolInputs)) return { kind: 'result', text: `Unknown tool "${name}"`, isError: true };
@@ -198,15 +195,21 @@ export async function executeTool(ctx: ToolContext, name: string, rawInput: unkn
     };
   }
   const input = parsed.data as Record<string, unknown>;
-  const { sp } = ctx;
+  const { surface } = ctx;
+  if (!toolsFor(surface.platform).includes(tool))
+    return {
+      kind: 'result',
+      text: `${tool} is not available when testing a ${surface.platform} app`,
+      isError: true,
+    };
 
   if (!MUTATING.has(tool)) return executeReadTool(ctx, tool, input);
 
   // ---- mutating: resolve target, gate, act, record ----
-  let el: RefElement | null = null;
+  let el: SurfaceElement | null = null;
   if (typeof input.ref === 'string') {
     try {
-      el = sp.refs.element(input.ref);
+      el = surface.element(input.ref);
     } catch (e) {
       return { kind: 'result', text: (e as Error).message, isError: true };
     }
@@ -218,7 +221,7 @@ export async function executeTool(ctx: ToolContext, name: string, rawInput: unkn
       isError: true,
     };
   }
-  if (tool === 'navigate') {
+  if (tool === 'navigate' && surface.platform === 'web') {
     const url = resolveUrl(String(input.path), ctx.previewUrl);
     if (!originAllowed(url.origin, [new URL(ctx.previewUrl).origin, ...ctx.allowedOrigins]))
       return { kind: 'result', text: 'navigation blocked: origin not allowed', isError: true };
@@ -262,13 +265,13 @@ export async function executeTool(ctx: ToolContext, name: string, rawInput: unkn
   ctx.ctl.pendingAction = pending;
   ctx.ctl.emit({ type: 'action.pending', action: pending });
   const label = `${verb(tool)}${el?.name ? `: ${el.name.slice(0, 40)}` : targetLabel && !el ? `: ${targetLabel.slice(0, 40)}` : ''}`;
-  await highlight(sp.page, el?.ref ?? null, label, approval);
+  await surface.highlight(el?.ref ?? null, label, approval);
 
   const decision = await ctx.ctl.gate.beforeAction({ id: actionId, requiresApproval: approval });
   ctx.ctl.pendingAction = null;
 
   if (!decision.proceed) {
-    await clearHighlight(sp.page);
+    await surface.clearHighlight();
     ctx.ctl.gate.afterAction(actionId);
     await ctx.ctl.recorder.updateAction(actionId, {
       decision: decision.kind === 'rejected' ? 'rejected' : 'auto',
@@ -289,7 +292,7 @@ export async function executeTool(ctx: ToolContext, name: string, rawInput: unkn
     if (decision.reason.startsWith('A human interacted')) {
       return {
         kind: 'result',
-        text: `${decision.reason}\n\nFresh snapshot:\n${await freshSnapshot(sp)}`,
+        text: `${decision.reason}\n\nFresh snapshot:\n${await surface.snapshot()}`,
         isError: true,
       };
     }
@@ -302,60 +305,28 @@ export async function executeTool(ctx: ToolContext, name: string, rawInput: unkn
 
   ctx.ctl.emit({ type: 'action.started', actionId });
   const startedAt = new Date();
-  const before = await shot(sp);
-  const locator = el ? await stableLocator(sp.page, el).catch(() => null) : tool === 'navigate' ? null : null;
-  await clearHighlight(sp.page);
-  sp.blockedNavigation = null;
-  const urlBefore = sp.page.url();
+  const before = await surface.screenshot();
+  const locator = el ? await surface.locatorFor(el) : null;
+  await surface.clearHighlight();
+  surface.takeBlockedNavigation();
+  const urlBefore = surface.location();
 
   let ok = true;
   let error: string | null = null;
   try {
-    const loc = el ? sp.refs.locator(sp.page, el.ref) : null;
-    const t = { timeout: 8000 };
-    switch (tool) {
-      case 'navigate':
-        await sp.page.goto(resolveUrl(String(input.path), ctx.previewUrl).toString(), {
-          timeout: 20_000,
-          waitUntil: 'domcontentloaded',
-        });
-        break;
-      case 'click':
-        await loc!.click(t);
-        break;
-      case 'fill':
-        await loc!.fill(String(input.value), t);
-        break;
-      case 'fill_secret':
-        await loc!.fill(ctx.secrets.get(String(input.secret))!, t);
-        ctx.usedSecrets.add(String(input.secret));
-        break;
-      case 'select_option':
-        await loc!
-          .selectOption(String(input.value), t)
-          .catch(async () => loc!.selectOption({ label: String(input.value) }, t));
-        break;
-      case 'press_key':
-        await sp.page.keyboard.press(String(input.key));
-        break;
-      case 'hover':
-        await loc!.hover(t);
-        break;
-      case 'scroll':
-        await sp.page.mouse.wheel(0, (input.direction === 'down' ? 1 : -1) * Number(input.amount));
-        break;
-    }
-    await settle(sp.page, tool === 'navigate' ? 5000 : 2500);
+    await surface.perform(toAction(tool, el, input, ctx.secrets));
+    if (tool === 'fill_secret') ctx.usedSecrets.add(String(input.secret));
+    await surface.settle(tool);
   } catch (e) {
     ok = false;
     error = e instanceof StaleRefError ? e.message : (e as Error).message.split('\n')[0]!.slice(0, 500);
   }
-  if (sp.blockedNavigation) {
+  if (surface.takeBlockedNavigation()) {
     ok = false;
     error = 'navigation blocked: origin not allowed';
   }
   // Secret fields: no "after" screenshot (masking, §5.25).
-  const after = tool === 'fill_secret' ? null : await shot(sp);
+  const after = tool === 'fill_secret' ? null : await surface.screenshot();
   const [beforeKey, afterKey] = await Promise.all([
     before ? ctx.ctl.recorder.saveImage(`scenarios/${ctx.scenarioId}/${seq}-before.jpg`, before) : null,
     after ? ctx.ctl.recorder.saveImage(`scenarios/${ctx.scenarioId}/${seq}-after.jpg`, after) : null,
@@ -369,7 +340,7 @@ export async function executeTool(ctx: ToolContext, name: string, rawInput: unkn
     error,
     locator,
     // Lets spec generation wait for page loads where the run did (Phase 7).
-    result: { urlBefore: pathOf(urlBefore), urlAfter: pathOf(sp.page.url()) },
+    result: { urlBefore: pathOf(urlBefore), urlAfter: pathOf(surface.location()) },
     shotBeforeKey: beforeKey,
     shotAfterKey: afterKey,
     startedAt,
@@ -385,7 +356,7 @@ export async function executeTool(ctx: ToolContext, name: string, rawInput: unkn
   });
   if (takeover) return { kind: 'result', text: 'Paused for human takeover.' };
 
-  const snap = await freshSnapshot(sp);
+  const snap = await surface.snapshot();
   return ok
     ? { kind: 'result', text: `ok\n\n${snap}` }
     : { kind: 'result', text: `Action failed: ${error}\n\n${snap}`, isError: true };
@@ -405,12 +376,12 @@ async function executeReadTool(
   tool: ToolName,
   input: Record<string, unknown>,
 ): Promise<ToolOutcome> {
-  const { sp } = ctx;
+  const { surface } = ctx;
   switch (tool) {
     case 'snapshot': {
-      const snap = await freshSnapshot(sp);
+      const snap = await surface.snapshot();
       if (input.screenshot) {
-        const img = await sp.page.screenshot({ type: 'jpeg', quality: 60 }).catch(() => null);
+        const img = await surface.screenshot(60);
         if (img) return { kind: 'result', text: snap, image: img };
       }
       return { kind: 'result', text: snap };
@@ -418,18 +389,11 @@ async function executeReadTool(
     case 'wait_for': {
       const timeout = Number(input.timeoutMs ?? 5000);
       if (typeof input.text === 'string' && input.text) {
-        try {
-          await sp.page.getByText(input.text).first().waitFor({ state: 'visible', timeout });
-          return { kind: 'result', text: `"${input.text}" is visible` };
-        } catch {
-          return {
-            kind: 'result',
-            text: `"${input.text}" did not appear within ${timeout}ms`,
-            isError: true,
-          };
-        }
+        return (await surface.waitForText(input.text, timeout))
+          ? { kind: 'result', text: `"${input.text}" is visible` }
+          : { kind: 'result', text: `"${input.text}" did not appear within ${timeout}ms`, isError: true };
       }
-      await sp.page.waitForTimeout(timeout);
+      await surface.wait(timeout);
       return { kind: 'result', text: `waited ${timeout}ms` };
     }
     case 'check':
@@ -472,59 +436,18 @@ async function executeReadTool(
 }
 
 async function runCheck(ctx: ToolContext, input: Record<string, unknown>): Promise<ToolOutcome> {
-  const { sp } = ctx;
-  const kind = String(input.kind);
+  const kind = String(input.kind) as CheckKind;
   const expected = String(input.expected);
   let pass = false;
   let actual = '';
   let locator: string | null = null;
   try {
-    switch (kind) {
-      case 'text_visible': {
-        const n = await sp.page.getByText(expected).filter({ visible: true }).count();
-        pass = n > 0;
-        actual = pass ? `visible (${n} match${n > 1 ? 'es' : ''})` : 'not visible';
-        break;
-      }
-      case 'element_visible': {
-        const el = sp.refs.element(String(input.ref));
-        pass = await sp.refs.locator(sp.page, el.ref).isVisible();
-        actual = pass ? 'visible' : 'hidden';
-        locator = await stableLocator(sp.page, el).catch(() => null);
-        break;
-      }
-      case 'element_value': {
-        const el = sp.refs.element(String(input.ref));
-        const loc = sp.refs.locator(sp.page, el.ref);
-        actual = ['input', 'textarea', 'select'].includes(el.tag)
-          ? await loc.inputValue()
-          : ((await loc.textContent()) ?? '').trim();
-        pass = actual === expected || actual.includes(expected);
-        locator = await stableLocator(sp.page, el).catch(() => null);
-        break;
-      }
-      case 'url_matches': {
-        actual = sp.page.url();
-        let re: RegExp;
-        try {
-          re = new RegExp(expected);
-        } catch {
-          re = new RegExp(expected.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-        }
-        pass = re.test(actual);
-        break;
-      }
-      case 'element_count': {
-        if (!input.role) return { kind: 'result', text: 'element_count requires "role"', isError: true };
-        const role = String(input.role) as Parameters<typeof sp.page.getByRole>[0];
-        const opts = input.name ? { name: String(input.name) } : {};
-        const n = await sp.page.getByRole(role, opts).count();
-        actual = String(n);
-        pass = n === Number(expected);
-        locator = `page.getByRole('${String(input.role)}'${input.name ? `, { name: ${JSON.stringify(String(input.name))} }` : ''})`;
-        break;
-      }
-    }
+    ({ pass, actual, locator } = await ctx.surface.check(kind, {
+      expected,
+      ...(typeof input.ref === 'string' ? { ref: input.ref } : {}),
+      ...(typeof input.role === 'string' ? { role: input.role } : {}),
+      ...(typeof input.name === 'string' ? { name: input.name } : {}),
+    }));
   } catch (e) {
     return { kind: 'result', text: (e as Error).message, isError: true };
   }
@@ -557,4 +480,49 @@ async function runCheck(ctx: ToolContext, input: Record<string, unknown>): Promi
     `${pass ? '✅' : '❌'} check ${kind}: expected ${JSON.stringify(expected)} — actual ${JSON.stringify(actual)}`,
   );
   return { kind: 'result', text: JSON.stringify({ pass, actual }) };
+}
+
+/** Maps a validated tool call to the surface action (the secret value is injected here, never logged). */
+function toAction(
+  tool: ToolName,
+  el: SurfaceElement | null,
+  input: Record<string, unknown>,
+  secrets: Map<string, string>,
+): SurfaceAction {
+  const need = () => {
+    if (!el) throw new Error(`${tool} needs a ref`);
+    return el;
+  };
+  switch (tool) {
+    case 'navigate':
+      return { tool, path: String(input.path) };
+    case 'click':
+    case 'hover':
+      return { tool, el: need() };
+    case 'fill':
+      return { tool, el: need(), value: String(input.value), secret: false };
+    case 'fill_secret':
+      return { tool: 'fill', el: need(), value: secrets.get(String(input.secret))!, secret: true };
+    case 'select_option':
+      return { tool, el: need(), value: String(input.value) };
+    case 'press_key':
+      return { tool, key: String(input.key) };
+    case 'scroll':
+      return {
+        tool,
+        direction: (['up', 'left', 'right'] as const).find((d) => d === input.direction) ?? 'down',
+        amount: Number(input.amount ?? 600),
+        ...(el ? { el } : {}),
+      };
+    default:
+      throw new Error(`${tool} is not an action`);
+  }
+}
+
+/** Apps have no hover, <select> or URL: those tools are left out of their tool list. */
+const APP_EXCLUDED: ReadonlySet<ToolName> = new Set(['hover', 'select_option']);
+
+export function toolsFor(platform: Platform): ToolName[] {
+  const all = Object.keys(ToolInputs) as ToolName[];
+  return platform === 'web' ? all : all.filter((t) => !APP_EXCLUDED.has(t));
 }

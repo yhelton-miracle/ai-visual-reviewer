@@ -108,6 +108,11 @@
   const aspect = $derived(
     s.frameMeta ? `${s.frameMeta.deviceWidth} / ${s.frameMeta.deviceHeight}` : '1280 / 800',
   );
+  // A phone screen is tall: fit it to the viewport height instead of the panel width,
+  // so the whole screen stays visible.
+  const frameWidth = $derived(
+    s.frameMeta ? `min(100%, calc(78vh * ${s.frameMeta.deviceWidth} / ${s.frameMeta.deviceHeight}))` : '100%',
+  );
 </script>
 
 <div
@@ -159,40 +164,42 @@
       </button>
     </span>
   </div>
-  <div class="relative bg-[oklch(0.16_0.02_290)]" style:aspect-ratio={aspect}>
-    <canvas
-      bind:this={canvas}
-      class={[
-        'block h-full w-full object-contain',
-        takeover ? 'cursor-crosshair' : 'cursor-default',
-        { invisible: !s.hasFrame },
-      ]}
-      tabindex={takeover ? 0 : -1}
-      data-testid="live-canvas"
-      onmousemove={(e) => mouse('move', e)}
-      onmousedown={(e) => mouse('down', e)}
-      onmouseup={(e) => mouse('up', e)}
-      oncontextmenu={(e) => takeover && e.preventDefault()}
-      onwheel={wheel}
-      onkeydown={(e) => key('down', e)}
-      onkeyup={(e) => key('up', e)}
-    ></canvas>
+  <div class="flex justify-center bg-[oklch(0.16_0.02_290)]">
+    <div class="relative w-full" style:aspect-ratio={aspect} style:width={frameWidth}>
+      <canvas
+        bind:this={canvas}
+        class={[
+          'block h-full w-full object-contain',
+          takeover ? 'cursor-crosshair' : 'cursor-default',
+          { invisible: !s.hasFrame },
+        ]}
+        tabindex={takeover ? 0 : -1}
+        data-testid="live-canvas"
+        onmousemove={(e) => mouse('move', e)}
+        onmousedown={(e) => mouse('down', e)}
+        onmouseup={(e) => mouse('up', e)}
+        oncontextmenu={(e) => takeover && e.preventDefault()}
+        onwheel={wheel}
+        onkeydown={(e) => key('down', e)}
+        onkeyup={(e) => key('up', e)}
+      ></canvas>
 
-    {#if !s.hasFrame}
-      <div class="absolute inset-0 grid place-items-center">
-        <div class="flex flex-col items-center gap-3 text-center text-white/70">
-          <Mascot size={64} {mood} />
-          <p class="max-w-xs text-sm">{s.workerOnline ? m.live_no_frame() : m.mood_offline()}</p>
+      {#if !s.hasFrame}
+        <div class="absolute inset-0 grid place-items-center">
+          <div class="flex flex-col items-center gap-3 text-center text-white/70">
+            <Mascot size={64} {mood} />
+            <p class="max-w-xs text-sm">{s.workerOnline ? m.live_no_frame() : m.mood_offline()}</p>
+          </div>
         </div>
-      </div>
-    {/if}
+      {/if}
 
-    {#if takeover}
-      <div class="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
-        <span class="chip animate-pop bg-info px-3 py-1 text-sm text-white shadow-lift">
-          <Hand class="h-3.5 w-3.5" />{m.mood_takeover()}
-        </span>
-      </div>
-    {/if}
+      {#if takeover}
+        <div class="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
+          <span class="chip animate-pop bg-info px-3 py-1 text-sm text-white shadow-lift">
+            <Hand class="h-3.5 w-3.5" />{m.mood_takeover()}
+          </span>
+        </div>
+      {/if}
+    </div>
   </div>
 </div>

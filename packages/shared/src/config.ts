@@ -24,6 +24,11 @@ const regexString = z.string().refine(
   { message: 'invalid regular expression' },
 );
 
+/** Where scenarios run (Phase 10). */
+export const Platform = z.enum(['web', 'android', 'ios', 'macos']);
+export type Platform = z.infer<typeof Platform>;
+export const isAppPlatform = (p: Platform) => p !== 'web';
+
 /** `.ai-review.yml` in the target repo (§3.1). Unknown keys are rejected everywhere. */
 export const AiReviewConfig = z.strictObject({
   version: z.literal(1),
@@ -48,6 +53,27 @@ export const AiReviewConfig = z.strictObject({
     })
     .prefault({}),
   allowedOrigins: z.array(z.string()).default([]),
+  /**
+   * Phase 10: what the agent drives. `web` (default) is the preview URL in Chromium; the others are a
+   * native app on an emulator, simulator or this Mac, driven through Appium.
+   */
+  target: z
+    .strictObject({
+      platform: Platform.default('web'),
+      /** Shell command run in the checkout to build the app (repo code: trusted repos only). */
+      build: z.string().max(2000).optional(),
+      /** The built app (.apk, simulator .app, macOS .app), relative to the checkout or absolute. */
+      app: z.string().max(500).optional(),
+      /** Android package / iOS or macOS bundle id. Without `app`, the installed app is launched. */
+      appId: z.string().max(200).optional(),
+      /** Emulator serial / simulator name or UDID. Default: the first running device. */
+      device: z.string().max(200).optional(),
+      /** Android: `adb reverse` these ports so the app reaches a backend on this machine as localhost. */
+      reversePorts: z.array(z.int().min(1).max(65535)).max(10).default([]),
+      /** Clear the app's data before every scenario (default: keep it, like a logged-in browser). */
+      resetBetweenScenarios: z.boolean().default(false),
+    })
+    .prefault({}),
   paths: z
     .strictObject({
       include: z.array(z.string()).default(['**']),

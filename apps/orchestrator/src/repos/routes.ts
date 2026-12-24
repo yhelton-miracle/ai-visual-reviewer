@@ -32,7 +32,14 @@ import {
   type GitAccessResolver,
   type GithubApp,
 } from '@air/github';
-import { AI_PROVIDERS, extractTaskIds, globMatch, previewUrlDenied, type AiProviderKind } from '@air/shared';
+import {
+  AI_PROVIDERS,
+  extractTaskIds,
+  globMatch,
+  previewUrlDenied,
+  type AiProviderKind,
+  type AiReviewConfig,
+} from '@air/shared';
 import { actor, guard } from '../tenancy/routes.ts';
 import { loadConfig, openStatus, startWithPreview, type TriggerDeps } from '../github/triggers.ts';
 import { toRunSummary } from '../summary.ts';
@@ -241,6 +248,28 @@ export function repoRoutes(internal: FastifyInstance, d: RepoRouteDeps) {
     });
   });
 
+  /** Phase 10: the run's stand-in preview URL for a native app, e.g. app://android/com.example.app. */
+  function appPreviewUrl(platform: string, app: string): string {
+    return `app://${platform}/${encodeURIComponent(app)}`;
+  }
+
+  /** What the wizard shows about an app target, and why it can't start (if so). */
+  function appTargetView(t: AiReviewConfig['target'], trusted: boolean) {
+    const problem =
+      t.build && !trusted
+        ? 'Building the app runs repository code: mark this repository trusted in its settings first.'
+        : !t.app && !t.appId
+          ? 'Set the app id (package or bundle id) or a built app path in the repository settings.'
+          : null;
+    return {
+      build: t.build ?? null,
+      app: t.app ?? null,
+      appId: t.appId ?? null,
+      device: t.device ?? null,
+      problem,
+    };
+  }
+
   // ── self-serve runs (9.4) ──
   const Target = z
     .object({
@@ -304,11 +333,15 @@ export function repoRoutes(internal: FastifyInstance, d: RepoRouteDeps) {
       );
     }
     const { config, warnings } = await loadConfig(access.octo, repo, target.headSha);
-    const detected = t.previewUrl
-      ? null
-      : await detectPreviewUrl(access.octo, repo.owner, repo.name, target.headSha, (env) =>
-          globMatch(env, config.preview.environmentPattern),
-        ).catch(() => null);
+    // Phase 10: native apps have no preview deployment; the run's "preview URL" names the app instead.
+    const platform = config.target.platform;
+    const appUrl = platform === 'web' ? null : appPreviewUrl(platform, config.target.appId ?? repo.name);
+    const detected =
+      t.previewUrl || appUrl
+        ? null
+        : await detectPreviewUrl(access.octo, repo.owner, repo.name, target.headSha, (env) =>
+            globMatch(env, config.preview.environmentPattern),
+          ).catch(() => null);
     const ai = d.secretsKey
       ? await resolveCredential(db, d.secretsKey, {
           workspaceId: repo.workspaceId,
@@ -325,8 +358,10 @@ export function repoRoutes(internal: FastifyInstance, d: RepoRouteDeps) {
         repo: `${repo.owner}/${repo.name}`,
         ...target,
         body: target.body.slice(0, 2000),
-        previewUrl: t.previewUrl ?? detected?.url ?? null,
-        previewSource: t.previewUrl ? 'manual' : (detected?.source ?? null),
+        previewUrl: appUrl ?? t.previewUrl ?? detected?.url ?? null,
+        previewSource: appUrl ? 'app' : t.previewUrl ? 'manual' : (detected?.source ?? null),
+        platform,
+        target: platform === 'web' ? null : appTargetView(config.target, repo.trusted),
         warnings,
         ai: aiView(ai, d.platformFallback, !!d.allowLocalCli),
         access: access.via,
@@ -364,9 +399,12 @@ export function repoRoutes(internal: FastifyInstance, d: RepoRouteDeps) {
         return reply
           .code(422)
           .send({ error: 'No preview deployment found for this commit. Paste its URL.', code: 'no_preview' });
-      if (previewUrlDenied(previewUrl, d.triggers.denylist))
+      const isApp = pf.view.platform !== 'web';
+      if (isApp && pf.view.target?.problem)
+        return reply.code(422).send({ error: pf.view.target.problem, code: 'app_target' });
+      if (!isApp && previewUrlDenied(previewUrl, d.triggers.denylist))
         return reply.code(422).send({ error: 'This URL is on the production denylist.', code: 'denied' });
-      const ssrf = d.checkPreviewUrl ? await d.checkPreviewUrl(previewUrl) : null;
+      const ssrf = !isApp && d.checkPreviewUrl ? await d.checkPreviewUrl(previewUrl) : null;
       if (ssrf) return reply.code(422).send({ error: ssrf, code: 'unsafe_url' });
       const { repo, config, target } = pf;
       const over = d.triggers.quota && repo.workspaceId ? await d.triggers.quota(repo.workspaceId) : null;

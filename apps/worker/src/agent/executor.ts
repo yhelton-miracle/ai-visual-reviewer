@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { MODEL_PRICES, type AiVerdict, type CheckResult, type PlanScenario } from '@air/shared';
-import type { BrowserSession, ScenarioPage } from '../browser/session.ts';
+import type { RunSession, Surface } from '../surface/types.ts';
 import { reviewerNotesBlock, type RunController } from '../run/controller.ts';
 import {
   usageCost,
@@ -11,13 +11,15 @@ import {
 } from '../llm/types.ts';
 import { executeTool, toolDefinitions, type ToolContext } from './tools.ts';
 
+const APP_LABEL = { web: 'web', android: 'Android', ios: 'iOS', macos: 'macOS desktop' } as const;
+
 const SYSTEM_PROMPT = readFileSync(new URL('./prompts/executor.md', import.meta.url), 'utf8');
 
 export interface ExecutorOptions {
   llm: LlmClient;
   model: string;
   effort: 'low' | 'medium' | 'high' | 'xhigh' | 'max';
-  session: BrowserSession;
+  session: RunSession;
   previewUrl: string;
   secrets: Map<string, string>;
   /** Shared across scenarios of a run: first use of each secret requires approval (§5.5). */
@@ -46,12 +48,12 @@ export async function runScenario(
   extraInstruction?: string,
 ): Promise<ScenarioOutcome> {
   const cfg = ctl.config;
-  const sp: ScenarioPage = await opts.session.newScenarioPage(`${scenario.id}-${scenarioRowId.slice(0, 8)}`);
+  const surface: Surface = await opts.session.newScenario(`${scenario.id}-${scenarioRowId.slice(0, 8)}`);
   let seq = 0;
   const checks: CheckResult[] = [];
   const ctx: ToolContext = {
     ctl,
-    sp,
+    surface,
     scenarioId: scenarioRowId,
     previewUrl: opts.previewUrl,
     allowedOrigins: cfg.allowedOrigins,
@@ -64,7 +66,7 @@ export async function runScenario(
     lastShotKey: null,
   };
   ctl.onTakeoverEnded = () => {
-    sp.refs.invalidate();
+    surface.invalidate();
     ctl.queueInstruction('A human interacted with the page. Call snapshot before acting.');
   };
   ctl.gate.scenarioStarted();
@@ -76,7 +78,7 @@ export async function runScenario(
     status?: ScenarioOutcome['status'],
     aborted = false,
   ): Promise<ScenarioOutcome> => {
-    const files = await opts.session.closeScenarioPage(sp);
+    const files = await opts.session.closeScenario(surface);
     return {
       verdict: { verdict, summary, observations, checks },
       status: status ?? (verdict === 'pass' ? 'passed' : verdict === 'fail' ? 'failed' : 'blocked'),
@@ -116,7 +118,9 @@ export async function runScenario(
       2,
     );
     const intro = [
-      `Preview base URL: ${opts.previewUrl}`,
+      surface.platform === 'web'
+        ? `Preview base URL: ${opts.previewUrl}`
+        : `You are testing a native ${APP_LABEL[surface.platform]} app (${opts.previewUrl}). There is no URL bar: use the snapshot, tap and swipe. Refs work like on the web. When a tap opens another app (a browser, a map), you see that app's screen, but URLs there are often cut short: verify what the opened screen shows, not its URL, and do not write checks on URL text.`,
       `Scenario:\n${scenarioJson}`,
       secretNames.length
         ? `Available secrets (names only): ${secretNames.join(', ')}`
@@ -129,7 +133,7 @@ export async function runScenario(
       .join('\n\n');
 
     const messages: LlmMessageParam[] = [{ role: 'user', content: intro }];
-    const tools = toolDefinitions();
+    const tools = toolDefinitions(surface.platform);
     const price = MODEL_PRICES[opts.model] ?? { input: 8, output: 40 };
     let steps = 0;
     let nudges = 0;

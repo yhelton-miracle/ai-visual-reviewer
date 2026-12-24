@@ -1,5 +1,4 @@
-import { LiveView } from '../browser/live.ts';
-import type { BrowserSession } from '../browser/session.ts';
+import type { RunSession } from '../surface/types.ts';
 import type { RunController } from './controller.ts';
 import { HubClient } from './hub-client.ts';
 
@@ -9,18 +8,18 @@ import { HubClient } from './hub-client.ts';
  */
 export async function wireLive(
   ctl: RunController,
-  session: BrowserSession,
+  session: RunSession,
   hubOpts: { orchestratorUrl: string; token: string; log?: (m: string) => void },
 ): Promise<{ hub: HubClient; dispose: () => Promise<void> }> {
   const hub = new HubClient({ ...hubOpts, runId: ctl.runId });
   ctl.addSink(hub);
-  const live = new LiveView(session, {
+  const live = session.live({
     frame: (jpeg) => ctl.frame(jpeg),
     meta: (m) => ctl.setFrameMeta(m),
   });
   hub.onViewers = (n) => live.setWatching(n > 0);
   ctl.inputHandler = (msg) => live.input(msg);
-  ctl.onTakeoverEnded = () => session.current?.refs.invalidate();
+  ctl.onTakeoverEnded = () => session.currentSurface?.invalidate();
   await hub.connect(ctl);
   return {
     hub,

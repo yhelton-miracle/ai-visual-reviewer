@@ -290,6 +290,20 @@ describe('feedback and submission (§5.22, §5.24)', () => {
     expect((await api('GET', '/feedback')).json<FeedbackView[]>()).toHaveLength(1);
   });
 
+  it('lists a still-running run as a submit issue instead of letting the submit fail', async () => {
+    await updateRun(h.db, runId, { status: 'running' });
+    const issues = (await api('POST', '/review/preview', { login: 'yuki' })).json<{
+      issues: { code: string; message: string }[];
+    }>().issues;
+    expect(issues.find((i) => i.code === 'run_active')?.message).toMatch(/Go to final review/);
+    expect((await api('POST', '/submit', { login: 'yuki' })).statusCode).toBe(409);
+    await updateRun(h.db, runId, { status: 'awaiting_review' });
+    const after = (await api('POST', '/review/preview', { login: 'yuki' })).json<{
+      issues: { code: string }[];
+    }>().issues;
+    expect(after.map((i) => i.code)).not.toContain('run_active');
+  });
+
   it('refuses to submit with draft AI suggestions or missing outcomes', async () => {
     await insertFeedback(h.db, {
       runId,
