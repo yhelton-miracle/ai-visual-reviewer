@@ -30,6 +30,36 @@ export interface InputHandler {
 const MAX_LOGS = 300;
 
 /** Owns a run's live state. Viewer commands come in through `handle`; state changes go out through sinks. */
+/** A reviewer answer or instruction, kept so the agent does not ask the same thing in the next scenario. */
+export interface ReviewerNote {
+  kind: 'answer' | 'instruction' | 'rerun';
+  /** Title of the scenario it was given in (null: given between scenarios). */
+  scenario: string | null;
+  question?: string;
+  text: string;
+}
+
+const MAX_NOTES = 20;
+const clip = (t: string) => (t.length > 500 ? `${t.slice(0, 500)}…` : t);
+
+/** The intro block for a new scenario, or '' when the reviewer has said nothing yet. */
+export function reviewerNotesBlock(notes: readonly ReviewerNote[], skip?: string): string {
+  const lines = notes
+    .filter((n) => !(n.kind === 'rerun' && n.text === skip?.trim()))
+    .map((n) => {
+      const where = n.scenario ? `[${n.scenario}] ` : '';
+      if (n.kind === 'answer')
+        return `- ${where}You asked: ${n.question ?? '?'} → Reviewer answered: ${n.text}`;
+      return `- ${where}Reviewer instruction${n.kind === 'rerun' ? ' (re-run)' : ''}: ${n.text}`;
+    });
+  if (!lines.length) return '';
+  return [
+    'What the human reviewer already told you earlier in this run. Treat it as known: do not ask the same',
+    'question again. Ask again only if what you see now clearly differs from what the answer described.',
+    ...lines,
+  ].join('\n');
+}
+
 export class RunController {
   readonly runId: string;
   readonly config: AiReviewConfig;
@@ -52,6 +82,8 @@ export class RunController {
   viewers = 0;
   costUsd = 0;
   private instructions: string[] = [];
+  /** What the reviewer told the agent during this run: carried into every later scenario. */
+  readonly reviewerNotes: ReviewerNote[] = [];
   inputHandler: InputHandler | null = null;
   onViewersChanged: ((n: number) => void) | null = null;
   onTakeoverEnded: (() => void) | null = null;
@@ -158,6 +190,23 @@ export class RunController {
   queueInstruction(text: string) {
     this.instructions.push(text);
   }
+  /** Keeps a reviewer answer or instruction for the scenarios still to come (newest last, capped). */
+  rememberNote(note: Omit<ReviewerNote, 'scenario'> & { scenario?: string | null }) {
+    const text = note.text.trim();
+    if (!text) return;
+    const scenario =
+      note.scenario ??
+      (this.currentScenarioId ? this.scenarios.get(this.currentScenarioId)?.title : null) ??
+      null;
+    this.reviewerNotes.push({
+      ...note,
+      text: clip(text),
+      scenario,
+      ...(note.question ? { question: clip(note.question) } : {}),
+    });
+    if (this.reviewerNotes.length > MAX_NOTES)
+      this.reviewerNotes.splice(0, this.reviewerNotes.length - MAX_NOTES);
+  }
 
   snapshot(): RunSnapshot {
     return {
@@ -228,6 +277,8 @@ export class RunController {
           case 'skip_feature':
             return g.skipFeature(msg.reason?.trim() || 'skipped by reviewer', actor);
           case 'rerun_feature':
+            if (msg.instruction?.trim())
+              this.rememberNote({ kind: 'rerun', text: msg.instruction, scenario: null });
             return g.rerunFeature(after, actor, msg.instruction?.trim() || undefined);
           case 'next_feature':
             return g.nextFeature(actor);
@@ -237,6 +288,7 @@ export class RunController {
         return g.decide(msg.actionId, msg.approve, msg.reason);
       case 'instruct':
         this.queueInstruction(msg.text);
+        this.rememberNote({ kind: 'instruction', text: msg.text });
         this.systemLog(`instruction from ${actor}: ${msg.text}`);
         return;
       case 'answer':

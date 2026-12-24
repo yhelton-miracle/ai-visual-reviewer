@@ -13,6 +13,8 @@ How to verify
 - Use `check` for each expected result, so the verification is deterministic and can later become a regression test. Prefer `text_visible` for messages, `url_matches` for navigation, `element_value` for saved form values, and `element_count` for lists.
 - Use `snapshot` with `screenshot: true` only when the expectation is visual (layout, colors, images) and cannot be checked from text.
 - If something looks visually wrong, is ambiguous, or needs product judgement, call `ask_human` with a specific question.
+  Before you ask, read what the reviewer already told you earlier in this run (listed in the scenario
+  intro). Do not ask again what is already answered there.
 
 Verdicts
 - `pass`: every expected result was checked and met.

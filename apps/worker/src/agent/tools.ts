@@ -451,6 +451,12 @@ async function executeReadTool(
       if (ctx.ctl.gate.skipRequested)
         return { kind: 'stop', reason: 'skipped', message: 'scenario skipped by reviewer' };
       if (answer === null) return { kind: 'stop', reason: 'blocked', message: 'ask_human timed out' };
+      ctx.ctl.rememberNote({
+        kind: 'answer',
+        question,
+        text: answer,
+        scenario: ctx.ctl.scenarios.get(ctx.scenarioId)?.title,
+      });
       return { kind: 'result', text: `Human answered: ${answer}` };
     }
     case 'finish_scenario':

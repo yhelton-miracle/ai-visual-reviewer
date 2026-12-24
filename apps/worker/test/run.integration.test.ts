@@ -12,17 +12,18 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(() => stop?.());
 
-async function runDemo(previewUrl: string) {
+async function runDemo(previewUrl: string, script = demoScript()) {
   const recorder = new MemoryRecorder();
   const events: ServerMessage[] = [];
   let ctlRef: RunController | undefined;
+  const llm = new ScriptedLlmClient(script);
   const res = await executeRun({
     runId: recorder.runId,
     config: testConfig(),
     plan: demoPlan(),
     previewUrl,
     recorder,
-    llm: new ScriptedLlmClient(demoScript()),
+    llm,
     model: 'claude-sonnet-5-5',
     headless: true,
     secrets: new Map([
@@ -40,6 +41,10 @@ async function runDemo(previewUrl: string) {
             const id = ctlRef?.gate.state.pending?.id;
             if (id) setTimeout(() => ctlRef?.gate.decide(id, true), 10);
           }
+          if (m.type === 'human.question') {
+            const { questionId } = m;
+            setTimeout(() => ctlRef?.gate.answer(questionId, 'Yes, the title is bold'), 10);
+          }
         },
       },
     ],
@@ -47,7 +52,7 @@ async function runDemo(previewUrl: string) {
       ctlRef = ctl;
     },
   });
-  return { ...res, recorder, events };
+  return { ...res, recorder, events, llm };
 }
 
 describe('worker integration (scripted LLM, real Chromium, demo target)', () => {
@@ -89,5 +94,26 @@ describe('worker integration (scripted LLM, real Chromium, demo target)', () => 
     expect(sugg.length).toBeGreaterThanOrEqual(1);
     expect(sugg[0]).toMatchObject({ state: 'draft', kind: 'bug' });
     expect(sugg[0]?.screenshotKey).toBeTruthy();
+  }, 120_000);
+
+  it('carries a reviewer answer into the next scenarios so the agent does not ask again', async () => {
+    const script = demoScript();
+    script.scenarios['create-note']!.unshift({
+      content: [
+        { type: 'tool_use', name: 'ask_human', input: { question: 'Is the note title shown in bold?' } },
+      ],
+    });
+    const { error, llm } = await runDemo(DEMO_URL, script);
+    expect(error).toBeUndefined();
+    const intro = (id: string) =>
+      llm.requests
+        .filter((r) => r.messages.length === 1)
+        .map((r) => r.messages[0]!.content)
+        .find((c): c is string => typeof c === 'string' && c.includes(`"id": "${id}"`));
+    const note =
+      '[Create a note and see it in the list] You asked: Is the note title shown in bold? → Reviewer answered: Yes, the title is bold';
+    expect(intro('create-note')).not.toContain('Reviewer answered');
+    expect(intro('edit-note')).toContain('do not ask the same');
+    expect(intro('edit-note')).toContain(note);
   }, 120_000);
 });

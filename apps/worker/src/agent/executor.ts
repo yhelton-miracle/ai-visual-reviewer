@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { MODEL_PRICES, type AiVerdict, type CheckResult, type PlanScenario } from '@air/shared';
 import type { BrowserSession, ScenarioPage } from '../browser/session.ts';
-import type { RunController } from '../run/controller.ts';
+import { reviewerNotesBlock, type RunController } from '../run/controller.ts';
 import {
   usageCost,
   type LlmClient,
@@ -121,6 +121,7 @@ export async function runScenario(
       secretNames.length
         ? `Available secrets (names only): ${secretNames.join(', ')}`
         : 'No secrets are configured.',
+      reviewerNotesBlock(ctl.reviewerNotes, extraInstruction),
       extraInstruction ? `Instruction from human reviewer (re-run): ${extraInstruction}` : '',
       `You are now on the start page (navigation result):\n${initial}`,
     ]

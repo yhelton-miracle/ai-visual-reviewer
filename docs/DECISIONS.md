@@ -609,6 +609,11 @@ Non-obvious choices made while implementing `IMPLEMENTATION_PLAN.md`, newest las
     and blocked the final review until dismissed by hand. Suggestions the reviewer already accepted stay.
   - The wizard's "Report to GitHub" toggle is disabled until the preflight loads, so it no longer shows
     "on" for a moment before a closed PR turns it off.
-  - Not changed: reviewer answers do not carry over between scenarios, so the agent may ask the same
-    question again in the next scenario. Each scenario starts clean on purpose (fresh browser, own
-    transcript). Carrying answers over is a possible later improvement.
+  - Reviewer answers now carry over between scenarios. Each scenario still starts clean (fresh browser,
+    own transcript), but the run keeps a short list of what the reviewer said: answers to `ask_human`
+    (with the question), chat instructions and re-run instructions. Each new scenario's first message
+    lists them, and the agent is told not to ask the same thing again unless the screen clearly differs.
+    The list lives in the worker's memory for the run only (runs do not resume after a worker restart).
+    It keeps the newest 20 notes, each clipped to 500 characters, so prompts stay small. Nothing new
+    reaches the model: these texts were already sent in the scenario they were given in, and the secret
+    redaction applies to them the same way.
