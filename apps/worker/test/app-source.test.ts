@@ -114,3 +114,26 @@ describe('iOS label echoes', () => {
     expect(text.match(/text "Camera"/g)).toHaveLength(1); // the separate label elsewhere stays
   });
 });
+
+// Mac2 (Tauri/WKWebView): a text and its group carry the same label and frame, and one element often
+// repeats its text in label, title and value.
+const MAC = `<?xml version="1.0" encoding="UTF-8"?><AppiumAUT>
+<XCUIElementTypeApplication elementType="2" label="" title="ai-tel-front" x="0" y="0" width="1470" height="956" enabled="true">
+  <XCUIElementTypeWindow elementType="4" title="AI電話" label="" x="15" y="33" width="1440" height="900" enabled="true">
+    <XCUIElementTypeGroup elementType="3" label="今日" title="" x="40" y="200" width="40" height="18" enabled="true">
+      <XCUIElementTypeStaticText elementType="48" label="今日" title="今日" value="今日" x="40" y="200" width="40" height="18" enabled="true"/>
+    </XCUIElementTypeGroup>
+    <XCUIElementTypeStaticText elementType="48" label="12/24" value="12/24" x="84" y="200" width="40" height="18" enabled="true"/>
+  </XCUIElementTypeWindow>
+</XCUIElementTypeApplication></AppiumAUT>`;
+
+describe('macOS counts', () => {
+  it('counts a text once per place on screen, not once per attribute or nesting', () => {
+    const root = parseSource(MAC);
+    const texts = visibleTexts(root, 'macos');
+    // group + its text: two elements, each counted once (was four: label, title and value)
+    expect(texts.filter((t) => t === '今日')).toHaveLength(2);
+    expect(countRole(root, 'macos', 'text', '今日')).toBeLessThanOrEqual(1);
+    expect(countRole(root, 'macos', 'text', '12/24')).toBe(1);
+  });
+});

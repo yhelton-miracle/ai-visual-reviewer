@@ -155,6 +155,30 @@ export async function bundleId(app: string): Promise<string> {
   return (await run('plutil', ['-extract', 'CFBundleIdentifier', 'raw', plist])).trim();
 }
 
+/**
+ * avfoundation index of the main screen ("Capture screen 0") for Mac2 screen recording, or null. Never a
+ * camera: the device list starts with cameras, so the index is looked up by name.
+ */
+export async function macScreenDevice(): Promise<number | null> {
+  const out = await new Promise<string>((resolve) => {
+    execFile(
+      'ffmpeg',
+      ['-hide_banner', '-f', 'avfoundation', '-list_devices', 'true', '-i', ''],
+      (_e, so, se) => resolve(`${so}${se}`),
+    );
+  });
+  const m = /\[(\d+)\] Capture screen 0/.exec(out);
+  return m ? Number(m[1]) : null;
+}
+
+/** Registers a freshly built macOS app with Launch Services, so it can be activated by bundle id. */
+export async function registerMacApp(app: string): Promise<void> {
+  await run(
+    '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister',
+    ['-f', app],
+  );
+}
+
 export function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const srv = createServer();

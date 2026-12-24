@@ -29,6 +29,8 @@ import {
   ensureAndroidDevice,
   ensureIosSimulator,
   freePort,
+  macScreenDevice,
+  registerMacApp,
   startAppium,
   type AppiumServer,
 } from './tooling.ts';
@@ -60,8 +62,10 @@ const SHOT_MAX = 1280;
 async function toJpeg(
   pngBase64: string,
   quality: number,
+  crop: { left: number; top: number; width: number; height: number } | null = null,
 ): Promise<{ jpeg: Buffer; width: number; height: number }> {
   const img = sharp(Buffer.from(pngBase64, 'base64'));
+  if (crop) img.extract(crop);
   const out = await img
     .resize({ width: SHOT_MAX, height: SHOT_MAX, fit: 'inside', withoutEnlargement: true })
     .jpeg({ quality })
@@ -83,6 +87,8 @@ export class AppSession implements RunSession {
   private root = '';
   private current: AppSurface | null = null;
   private window: { width: number; height: number } = { width: 0, height: 0 };
+  /** macOS: the app window in screen points (screenshots, video and live input are limited to it). */
+  private macWindow: { x: number; y: number; width: number; height: number; at: number } | null = null;
   private logTimer: NodeJS.Timeout | null = null;
   private recording = false;
 
@@ -136,6 +142,7 @@ export class AppSession implements RunSession {
     } else {
       this.device = 'this Mac';
       this.appId = t.appId ?? (t.appPath ? await bundleId(t.appPath) : '');
+      if (t.appPath) await registerMacApp(t.appPath);
       Object.assign(caps, {
         platformName: 'mac',
         'appium:automationName': 'Mac2',
@@ -196,22 +203,55 @@ export class AppSession implements RunSession {
     if (clear && this.platform === 'android') await d.execute('mobile: clearApp', { appId: this.appId });
     if (clear && this.platform === 'ios')
       await d.execute('mobile: clearApp', { bundleId: this.appId }).catch(() => undefined);
-    await d.execute(`${this.platform === 'macos' ? 'macos' : 'mobile'}: activateApp`, { [key]: this.appId });
+    const appPath = this.opts.target.appPath;
+    if (this.platform === 'macos' && appPath) {
+      // A freshly built .app is not registered with Launch Services, so activating it by bundle id fails.
+      await d.execute('macos: launchApp', { path: appPath });
+      await this.ensureFront();
+    } else {
+      await d.execute(`${this.platform === 'macos' ? 'macos' : 'mobile'}: activateApp`, {
+        [key]: this.appId,
+      });
+    }
     await sleep(1500);
   }
 
   private recordingWarned = false;
+
+  private async recordingOptions(): Promise<Record<string, unknown>> {
+    if (this.platform === 'android') return { timeLimit: 1800, videoSize: '720x1600' };
+    if (this.platform !== 'macos') return { timeLimit: 1800 };
+    // Mac2 records a whole screen through ffmpeg: pick the screen (never a camera) and crop to the app window.
+    const deviceId = await macScreenDevice();
+    if (deviceId === null) throw new Error('no screen capture device found (ffmpeg avfoundation)');
+    let win = await this.appWindow();
+    for (let i = 0; !win && i < 10; i++) {
+      await sleep(500); // the window appears a moment after launch
+      win = await this.appWindow();
+    }
+    const png = await this.driver!.takeScreenshot();
+    const c = win ? await this.pixelRect(png, win) : null;
+    if (!c) throw new Error('the app window was not found, so the recording could not be limited to it');
+    const even = (n: number) => n - (n % 2);
+    this.opts.logs.system(
+      `recording only the app window (${even(c.width)}×${even(c.height)} px at ${c.left},${c.top}, screen device ${deviceId})`,
+    );
+    return {
+      deviceId,
+      timeLimit: 1800,
+      fps: 10,
+      videoFilter: `crop=${even(c.width)}:${even(c.height)}:${c.left}:${c.top}`,
+    };
+  }
 
   async newScenario(key: string): Promise<Surface> {
     if (!this.driver) throw new Error('app session not started');
     const dir = join(this.root, key);
     await mkdir(dir, { recursive: true });
     await this.relaunch(this.opts.target.resetBetweenScenarios);
-    this.recording = await this.driver
-      .startRecordingScreen({
-        timeLimit: 1800,
-        videoSize: this.platform === 'android' ? '720x1600' : undefined,
-      } as never)
+    const d = this.driver;
+    this.recording = await this.recordingOptions()
+      .then((o) => d.startRecordingScreen(o as never))
       .then(() => true)
       .catch((e: unknown) => {
         // Evidence still has screenshots; say once why there is no video.
@@ -254,10 +294,65 @@ export class AppSession implements RunSession {
   async screenshot(quality = 70) {
     if (!this.driver) return null;
     try {
-      return await toJpeg(await this.driver.takeScreenshot(), quality);
+      if (this.platform === 'macos' && !(await this.ensureFront())) return null;
+      const png = await this.driver.takeScreenshot();
+      if (this.platform !== 'macos') return await toJpeg(png, quality);
+      // Mac2 captures the whole screen (menu bar, Dock, other apps): keep only the app window.
+      const win = await this.appWindow();
+      const crop = win ? await this.pixelRect(png, win) : null;
+      // Fail closed: without the window there is no screenshot, rather than the whole screen.
+      return crop ? await toJpeg(png, quality, crop) : null;
     } catch {
       return null;
     }
+  }
+
+  /**
+   * macOS: brings the app under test to the front. Mac2 sees the whole screen, so a window covered by
+   * another app (an editor, a chat) would show that app in screenshots and swallow clicks. Returns false
+   * when the app could not be brought forward: callers then take no screenshot (fail closed).
+   */
+  async ensureFront(): Promise<boolean> {
+    if (this.platform !== 'macos' || !this.driver) return true;
+    const state = async () =>
+      Number(await this.driver!.execute('macos: queryAppState', { bundleId: this.appId }).catch(() => 0));
+    const now = await state();
+    if (now === 4) return true; // XCUIApplicationStateRunningForeground
+    // Not running: launch this build by path. By bundle id, Launch Services may pick another copy of the
+    // app registered on this Mac (an older build).
+    const appPath = this.opts.target.appPath;
+    if (now <= 1 && appPath)
+      await this.driver.execute('macos: launchApp', { path: appPath }).catch(() => undefined);
+    await this.driver.execute('macos: activateApp', { bundleId: this.appId }).catch(() => undefined);
+    await sleep(400);
+    this.macWindow = null;
+    return (await state()) === 4;
+  }
+
+  /** macOS: the frontmost window of the app under test, in screen points (cached briefly). */
+  async appWindow(): Promise<{ x: number; y: number; width: number; height: number } | null> {
+    if (this.platform !== 'macos' || !this.driver) return null;
+    if (this.macWindow && Date.now() - this.macWindow.at < 1500) return this.macWindow;
+    const el = await this.driver.$('//XCUIElementTypeWindow');
+    if (!(await el.isExisting().catch(() => false))) return null;
+    const r = await this.driver.getElementRect(await el.elementId);
+    this.macWindow = { x: r.x, y: r.y, width: r.width, height: r.height, at: Date.now() };
+    return this.macWindow;
+  }
+
+  /** Screen points → screenshot pixels (Retina screens have 2 pixels per point). */
+  private async pixelRect(
+    png: string,
+    win: { x: number; y: number; width: number; height: number },
+  ): Promise<{ left: number; top: number; width: number; height: number } | null> {
+    const meta = await sharp(Buffer.from(png, 'base64')).metadata();
+    if (!meta.width || !meta.height || !this.window.width) return null;
+    const k = meta.width / this.window.width;
+    const left = Math.max(0, Math.round(win.x * k));
+    const top = Math.max(0, Math.round(win.y * k));
+    const width = Math.min(meta.width - left, Math.round(win.width * k));
+    const height = Math.min(meta.height - top, Math.round(win.height * k));
+    return width > 10 && height > 10 ? { left, top, width, height } : null;
   }
 
   async close(opts: { keepArtifacts?: boolean } = {}): Promise<void> {
@@ -388,6 +483,10 @@ export class AppSurface implements Surface {
 
   async perform(a: SurfaceAction): Promise<void> {
     const d = this.d;
+    if (this.platform === 'macos' && !(await this.s.ensureFront()))
+      throw new Error(
+        'the app could not be brought to the front of the screen; ask the reviewer to close what covers it',
+      );
     switch (a.tool) {
       case 'navigate': {
         const p = a.path.trim();
@@ -407,18 +506,37 @@ export class AppSurface implements Surface {
       }
       case 'click': {
         const e = this.el(a.el);
-        if (this.platform === 'macos') return (await d.$(e.xpath)).click();
+        if (this.platform === 'macos') {
+          const found = await this.findMac(e);
+          if (found) return found.click();
+          await d.execute('macos: click', { x: e.x, y: e.y });
+          return;
+        }
         return this.tapAt(e.x, e.y);
       }
       case 'fill': {
         const e = this.el(a.el);
+        if (this.platform === 'macos') {
+          const found = await this.findMac(e);
+          if (!found) {
+            // Web content can answer the page source but not a lookup: click the field where it was, then type.
+            await d.execute('macos: click', { x: e.x, y: e.y });
+            await d.execute('macos: keys', { keys: [{ key: 'a', modifierFlags: XCUI_MODIFIERS.cmd }] });
+            await d.execute('macos: keys', { keys: [a.value] });
+            return;
+          }
+          await found.click().catch(() => undefined);
+          await found.clearValue().catch(() => undefined);
+          await found.setValue(a.value);
+          return;
+        }
         const field = await d.$(e.xpath);
         if (!(await field.isExisting()))
           throw new Error(`the field ${e.ref} is no longer on screen; snapshot again`);
         await field.click().catch(() => this.tapAt(e.x, e.y));
         await field.clearValue().catch(() => undefined);
         await field.setValue(a.value);
-        if (this.platform !== 'macos') await d.hideKeyboard().catch(() => undefined);
+        await d.hideKeyboard().catch(() => undefined);
         return;
       }
       case 'press_key':
@@ -428,12 +546,20 @@ export class AppSurface implements Surface {
         // "down"/"right" reveal what is below/right, so the content (and the finger) moves up/left.
         const sign = a.direction === 'down' || a.direction === 'right' ? 1 : -1;
         if (this.platform === 'macos') {
-          const target = a.el ? await d.$(this.el(a.el).xpath) : await d.$('//XCUIElementTypeWindow');
-          const steps = -sign * Math.max(1, Math.round(a.amount / 40));
+          // At a screen point (the element, else the middle of the window): web content answers the page
+          // source but not element lookups. Deltas are in points, so the amount is used as is.
+          const win = await this.s.appWindow();
+          const at = a.el
+            ? { x: this.el(a.el).x, y: this.el(a.el).y }
+            : win
+              ? { x: Math.round(win.x + win.width / 2), y: Math.round(win.y + win.height / 2) }
+              : null;
+          if (!at) throw new Error('the app window is not on screen');
+          const delta = -sign * Math.max(40, a.amount);
           await d.execute('macos: scroll', {
-            elementId: await target.elementId,
-            deltaX: horizontal ? steps : 0,
-            deltaY: horizontal ? 0 : steps,
+            ...at,
+            deltaX: horizontal ? delta : 0,
+            deltaY: horizontal ? 0 : delta,
           });
           return;
         }
@@ -451,6 +577,29 @@ export class AppSurface implements Surface {
       case 'hover':
         throw new Error(`${a.tool} is not available in apps: tap the control, then the option`);
     }
+  }
+
+  /**
+   * macOS: the element a ref names. The XPath from the page source does not always resolve inside web
+   * content (Tauri/WKWebView), so fall back to the element with the same label nearest to where it was.
+   */
+  private async findMac(e: AppElement) {
+    const d = this.d;
+    const byPath = await d.$(e.xpath);
+    if (await byPath.isExisting().catch(() => false)) return byPath;
+    if (!e.name) return null;
+    const n = JSON.stringify(e.name);
+    const all = await d.$$(
+      `-ios predicate string:label == ${n} OR title == ${n} OR placeholderValue == ${n} OR value == ${n}`,
+    );
+    let best: { el: (typeof all)[number]; dist: number } | null = null;
+    for (const el of all) {
+      const r = await d.getElementRect(await el.elementId).catch(() => null);
+      if (!r) continue;
+      const dist = Math.hypot(r.x + r.width / 2 - e.x, r.y + r.height / 2 - e.y);
+      if (dist < 12 && (!best || dist < best.dist)) best = { el, dist };
+    }
+    return best?.el ?? null;
   }
 
   private async pressKey(raw: string) {
@@ -529,20 +678,28 @@ export class AppSurface implements Surface {
       }
       case 'element_visible': {
         const e = this.refs.element(String(input.ref));
-        const pass = await (await this.d.$(e.xpath)).isDisplayed().catch(() => false);
+        const node = this.platform === 'macos' ? await this.findMac(e) : await this.d.$(e.xpath);
+        const pass = node ? await node.isDisplayed().catch(() => false) : false;
         return { pass, actual: pass ? 'visible' : 'hidden', locator: e.selector };
       }
       case 'element_value': {
         const e = this.refs.element(String(input.ref));
-        const node = await this.d.$(e.xpath);
+        const found = this.platform === 'macos' ? await this.findMac(e) : null;
+        if (this.platform === 'macos' && !found) {
+          // Not reachable by lookup (web content): read it from a fresh page source at the same place.
+          const now = formatAppSnapshot(await this.source(), this.platform, 0, '', null).elements.find(
+            (x) => x.x === e.x && x.y === e.y && x.role === e.role,
+          );
+          const actual = now?.value || now?.name || '';
+          return { pass: actual === expected || actual.includes(expected), actual, locator: e.selector };
+        }
+        const node = found ?? (await this.d.$(e.xpath));
+        const attr = (k: string) => node.getAttribute(k).catch(() => '');
+        // macOS pop-up buttons (a web <select>) expose the chosen option as their title, not their value.
         const actual =
           this.platform === 'android'
-            ? (await node.getText().catch(() => '')) ||
-              (await node.getAttribute('content-desc').catch(() => '')) ||
-              ''
-            : (await node.getAttribute('value').catch(() => '')) ||
-              (await node.getAttribute('label').catch(() => '')) ||
-              '';
+            ? (await node.getText().catch(() => '')) || (await attr('content-desc')) || ''
+            : (await attr('value')) || (await attr('title')) || (await attr('label')) || '';
         return { pass: actual === expected || actual.includes(expected), actual, locator: e.selector };
       }
       case 'url_matches':
@@ -575,6 +732,8 @@ class AppLive implements LiveFeed {
   private lastMeta = '';
   private down: { x: number; y: number; at: number } | null = null;
   private disposed = false;
+  /** macOS: frames show only the app window, so input coordinates are offset by its screen position. */
+  private origin = { x: 0, y: 0 };
 
   constructor(s: AppSession, sink: LiveSink) {
     this.s = s;
@@ -596,7 +755,9 @@ class AppLive implements LiveFeed {
     try {
       const shot = await this.s.screenshot(55);
       if (!shot) return;
-      const { width, height } = this.s.screen;
+      const win = await this.s.appWindow();
+      const { width, height } = win ?? this.s.screen;
+      this.origin = win ? { x: win.x, y: win.y } : { x: 0, y: 0 };
       const meta: FrameMeta = {
         deviceWidth: width || shot.width,
         deviceHeight: height || shot.height,
@@ -624,12 +785,17 @@ class AppLive implements LiveFeed {
       this.down = null;
       const moved = Math.hypot(msg.x - from.x, msg.y - from.y) > 12;
       const pointerType = this.s.platform === 'macos' ? 'mouse' : 'touch';
+      const o = this.origin;
       const a = d
         .action('pointer', { parameters: { pointerType } })
-        .move({ x: Math.round(from.x), y: Math.round(from.y) })
+        .move({ x: Math.round(from.x + o.x), y: Math.round(from.y + o.y) })
         .down();
       if (moved)
-        a.move({ x: Math.round(msg.x), y: Math.round(msg.y), duration: Math.min(800, Date.now() - from.at) });
+        a.move({
+          x: Math.round(msg.x + o.x),
+          y: Math.round(msg.y + o.y),
+          duration: Math.min(800, Date.now() - from.at),
+        });
       await a
         .up()
         .perform()

@@ -13,7 +13,12 @@ export async function buildApp(o: {
   timeoutMs?: number;
   signal?: AbortSignal;
 }): Promise<void> {
-  const env: NodeJS.ProcessEnv = { HOME: process.env.HOME ?? homedir(), ANDROID_HOME: androidSdk(), CI: '1' };
+  // CI=true, not 1: some CLIs (Tauri) accept only true/false.
+  const env: NodeJS.ProcessEnv = {
+    HOME: process.env.HOME ?? homedir(),
+    ANDROID_HOME: androidSdk(),
+    CI: 'true',
+  };
   for (const k of [
     'PATH',
     'LANG',

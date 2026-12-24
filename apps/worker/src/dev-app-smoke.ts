@@ -24,6 +24,13 @@ try {
   const surface = await s.newScenario('smoke');
   await new Promise((r) => setTimeout(r, Number(process.env.SMOKE_WAIT ?? 4000)));
   console.log(await surface.snapshot());
+  // SMOKE_FILL=<ref>: type into that field, to check element lookup.
+  if (process.env.SMOKE_FILL) {
+    const el = surface.element(process.env.SMOKE_FILL);
+    console.log('locator', await surface.locatorFor(el));
+    await surface.perform({ tool: 'fill', el, value: 'smoke@example.test', secret: false });
+    console.log(await surface.snapshot());
+  }
   const shot = await surface.screenshot();
   if (shot) await writeFile(process.env.SMOKE_SHOT ?? 'smoke.jpg', shot);
   console.log('screenshot bytes', shot?.length);

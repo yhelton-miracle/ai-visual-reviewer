@@ -172,6 +172,13 @@ interface Described {
   selector: string | null;
 }
 
+const XCUI_NAMES: Record<string, string> = {
+  '_XCUI:CloseWindow': 'Close window',
+  '_XCUI:MinimizeWindow': 'Minimize window',
+  '_XCUI:FullScreenWindow': 'Full screen',
+  '_XCUI:ZoomWindow': 'Zoom window',
+};
+
 function describe(n: SourceNode, platform: Platform): Described {
   const a = n.attrs;
   if (platform === 'android') {
@@ -204,11 +211,13 @@ function describe(n: SourceNode, platform: Platform): Described {
   const label = a.label || a.title || '';
   const ident = a.name || a.identifier || '';
   const value = a.value ?? '';
-  const name = (
+  const raw = (
     label ||
     (editable ? a.placeholderValue || ident : ident) ||
     (role === 'text' ? value : '')
   ).trim();
+  // Mac2 names the window buttons "_XCUI:CloseWindow" etc.
+  const name = XCUI_NAMES[raw] ?? raw;
   return {
     role,
     name,
@@ -319,8 +328,10 @@ export function visibleTexts(rootNode: SourceNode | null, platform: Platform): s
     const d = describe(n, platform);
     if (d.visible) {
       const a = n.attrs;
-      for (const v of [a.text, a['content-desc'], a.label, a.name, a.value, a.title, a.hint])
-        if (v) out.push(v);
+      // One element often carries the same text in several attributes (macOS: label, title and value):
+      // count it once, so "N matches" means N places on screen.
+      const own = new Set([a.text, a['content-desc'], a.label, a.name, a.value, a.title, a.hint]);
+      for (const v of own) if (v) out.push(v);
     }
     n.children.forEach(walk);
   };
@@ -328,21 +339,20 @@ export function visibleTexts(rootNode: SourceNode | null, platform: Platform): s
   return out;
 }
 
-/** Visible elements of a role (element_count), by the same role names the snapshot shows. */
+/**
+ * Visible elements of a role (element_count), counted over the elements the snapshot lists: iOS and macOS
+ * nest a container and its text with the same label and frame, which the snapshot shows once.
+ */
 export function countRole(
   rootNode: SourceNode | null,
   platform: Platform,
   role: string,
   name?: string,
 ): number {
-  let n = 0;
-  const walk = (x: SourceNode) => {
-    const d = describe(x, platform);
-    if (d.visible && d.role === role.toLowerCase() && (!name || d.name.includes(name))) n += 1;
-    x.children.forEach(walk);
-  };
-  if (rootNode) walk(rootNode);
-  return n;
+  const r = role.toLowerCase();
+  return formatAppSnapshot(rootNode, platform, 0, '', null).elements.filter(
+    (e) => e.role === r && (!name || e.name.includes(name)),
+  ).length;
 }
 
 /** Ref bookkeeping, same contract as the web RefTracker: refs are valid only for the latest snapshot. */

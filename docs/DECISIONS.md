@@ -644,3 +644,21 @@ Non-obvious choices made while implementing `IMPLEMENTATION_PLAN.md`, newest las
   - The agent asked the reviewer to read full URLs in the browser. Planner and executor prompts now say to
     check what the opened screen shows instead of URL text.
   - Long unbroken strings (URLs) overflowed result cards; long words now wrap.
+- **macOS apps (Mac2), found by the ai_tel_front PR #145 runs (Tauri, local mock backend):**
+  - Mac2 sees the whole screen. Screenshots are cropped to the app window, and before every screenshot and
+    action the app is brought to the front (`macos: queryAppState` / `activateApp`). If it cannot be, no
+    screenshot is taken (fail closed): a covered window would otherwise show the editor or chat in front.
+  - A freshly built app is registered with Launch Services and launched by path. By bundle id, macOS may
+    start another copy of the same app (an older build) registered on the machine.
+  - Element XPaths from the page source often do not resolve inside web content (WKWebView). Clicks,
+    fills, value checks and scrolls fall back to the element with the same label near the same place, then
+    to screen coordinates. Scrolls are sent at a screen point, in points (the old `amount / 40` barely moved).
+  - One web element repeats its text in `label`, `title` and `value`, and a group repeats its text child.
+    Text checks count each element once, and `element_count` counts the elements the snapshot lists.
+  - A web `<select>` exposes the chosen option as its `title`; value checks read `value`, then `title`.
+  - Automation Mode must not ask for authentication (`automationmodetool
+    enable-automationmode-without-authentication`, run as the user, not with sudo). macOS reverted it once
+    during testing; the run then fails at session start with "Timed out while enabling automation mode".
+  - The Tauri CLI rejects `CI=1`; builds run with `CI=true`.
+  - Appium ports are picked free per run (WebDriverAgent's default 9100 was taken on the test machine).
+  - The agent cannot resize windows; layout checks at other widths are reported as not verified.
