@@ -94,6 +94,8 @@ export interface Recorder {
   addUsage(tokensIn: number, tokensOut: number, cost: number): Promise<number>;
   appendEvent(type: string, payload: unknown, actor?: string | null): Promise<void>;
   createFeedback(f: NewFeedback): Promise<FeedbackView>;
+  /** Dismisses AI suggestions still in draft on these scenario rows; returns the updated ones. */
+  dismissSuggestions(scenarioIds: string[]): Promise<FeedbackView[]>;
   heartbeat(): Promise<void>;
   imageUrl(key: string): Promise<string | null>;
 }
@@ -208,6 +210,22 @@ export class MemoryRecorder implements Recorder {
     };
     this.feedback.push(v);
     return v;
+  }
+  async dismissSuggestions(scenarioIds: string[]) {
+    const out: FeedbackView[] = [];
+    for (const [i, f] of this.feedback.entries()) {
+      if (
+        f.source !== 'ai_suggestion' ||
+        f.state !== 'draft' ||
+        !f.scenarioId ||
+        !scenarioIds.includes(f.scenarioId)
+      )
+        continue;
+      const v = { ...f, state: 'dismissed' as const, updatedAt: new Date().toISOString() };
+      this.feedback[i] = v;
+      out.push(v);
+    }
+    return out;
   }
   async heartbeat() {}
   async imageUrl() {

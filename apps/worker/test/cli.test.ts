@@ -1,7 +1,14 @@
 import { writeFile } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
 import { cliEnv } from '@air/shared';
-import { CliLlmClient, extractJson, renderTranscript, toLlmMessage, type CliRunner } from '../src/llm/cli.ts';
+import {
+  CliLlmClient,
+  extractJson,
+  extractXmlCalls,
+  renderTranscript,
+  toLlmMessage,
+  type CliRunner,
+} from '../src/llm/cli.ts';
 import { clientFor, NoAiError } from '../src/llm/resolve.ts';
 import { toolDefinitions } from '../src/agent/tools.ts';
 import type { LlmRequest } from '../src/llm/types.ts';
@@ -67,6 +74,14 @@ describe('CLI transcript', () => {
     expect(r.prompt).toContain('"required":["summary"]');
     expect(r.images).toEqual([]);
   });
+  it('keeps the newest screenshot when the latest step had none (the model must not lose what it saw)', () => {
+    const r0 = req();
+    const last = r0.messages[4]!;
+    last.content = [{ type: 'tool_result', tool_use_id: 't2', content: [{ type: 'text', text: 'ok' }] }];
+    const r = renderTranscript(r0);
+    expect(r.images).toEqual([{ mediaType: 'image/jpeg', data: 'OLD' }]);
+    expect(r.prompt).not.toContain('[earlier screenshot omitted]');
+  });
 });
 
 describe('CLI reply parsing', () => {
@@ -89,6 +104,35 @@ describe('CLI reply parsing', () => {
     expect(bad.stop_reason).toBe('end_turn');
     expect(bad.content).toEqual([
       expect.objectContaining({ type: 'text', text: 'I think I should click save.' }),
+    ]);
+  });
+
+  it('runs native <invoke> markup as tool calls instead of showing it (seen in a real run)', () => {
+    const reply =
+      'Scroll to the top to find the ticket.\n<function_calls>\n<invoke name="scroll">\n' +
+      '<parameter name="direction">up</parameter>\n<parameter name="amount">1500</parameter>\n' +
+      '<parameter name="reason">Scroll to top</parameter>\n</invoke>\n</function_calls>';
+    expect(extractXmlCalls(reply).calls).toEqual([
+      { name: 'scroll', input: { direction: 'up', amount: 1500, reason: 'Scroll to top' } },
+    ]);
+    const msg = toLlmMessage(reply, req(), 'sonnet');
+    expect(msg.stop_reason).toBe('tool_use');
+    expect(msg.content[0]).toMatchObject({ type: 'text', text: 'Scroll to the top to find the ticket.' });
+    expect(msg.content[1]).toMatchObject({ type: 'tool_use', name: 'scroll', input: { amount: 1500 } });
+    expect(JSON.stringify(msg.content)).not.toContain('<invoke');
+
+    // The markup inside the JSON contract's "text" field.
+    const inJson = toLlmMessage(
+      JSON.stringify({
+        text: 'Reloading.\n<invoke name="navigate"><parameter name="path">/</parameter></invoke>',
+        tool_calls: [],
+      }),
+      req(),
+      'sonnet',
+    );
+    expect(inJson.content).toEqual([
+      expect.objectContaining({ type: 'text', text: 'Reloading.' }),
+      expect.objectContaining({ type: 'tool_use', name: 'navigate', input: { path: '/' } }),
     ]);
   });
 

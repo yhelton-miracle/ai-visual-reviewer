@@ -77,6 +77,11 @@ export function renderTranscript(req: LlmRequest): Rendered {
   const system = chat.filter((m) => m.role === 'system').map((m) => m.content as string);
   const turns = chat.filter((m): m is Exclude<ChatMessage, { role: 'system' }> => m.role !== 'system');
   const lastAssistant = turns.map((m) => m.role).lastIndexOf('assistant');
+  // The newest screenshot is always attached, even from an earlier step: otherwise the model loses what it
+  // just looked at one step later and starts doubting it (seen in a real run).
+  const lastImageTurn = turns.findLastIndex(
+    (m) => m.role === 'user' && typeof m.content !== 'string' && m.content.some((p) => p.type !== 'text'),
+  );
   const images: Rendered['images'] = [];
   const lines: string[] = [];
   turns.forEach((m, i) => {
@@ -93,7 +98,7 @@ export function renderTranscript(req: LlmRequest): Rendered {
       else
         for (const p of m.content) {
           if (p.type === 'text') lines.push(p.text);
-          else if (i > lastAssistant) {
+          else if (i > lastAssistant || i === lastImageTurn) {
             const img = dataUrl(p.image_url.url);
             if (img) {
               images.push(img);
@@ -161,6 +166,38 @@ export function extractJson(text: string): unknown {
   }
 }
 
+/**
+ * Claude sometimes answers in its native tool-call markup (`<invoke name="x"><parameter name="k">v</parameter>
+ * </invoke>`) instead of the JSON contract. Turn those into calls (values parsed as JSON when they are JSON)
+ * and keep only the prose, so the markup never reaches the human. Exported for tests.
+ */
+export function extractXmlCalls(text: string): {
+  prose: string;
+  calls: { name: string; input: Record<string, unknown> }[];
+} {
+  const calls: { name: string; input: Record<string, unknown> }[] = [];
+  const invokeRe = /<invoke\s+name="([^"]+)"\s*>([\s\S]*?)<\/invoke>/g;
+  const paramRe = /<parameter\s+name="([^"]+)"\s*>([\s\S]*?)<\/parameter>/g;
+  for (const inv of text.matchAll(invokeRe)) {
+    const input: Record<string, unknown> = {};
+    for (const p of (inv[2] ?? '').matchAll(paramRe)) {
+      const raw = (p[2] ?? '').trim();
+      let value: unknown = raw;
+      try {
+        value = JSON.parse(raw);
+      } catch {
+        /* plain string */
+      }
+      input[p[1] ?? ''] = value;
+    }
+    calls.push({ name: inv[1] ?? '', input });
+  }
+  if (!calls.length) return { prose: text, calls };
+  const first = text.search(/<(?:[\w-]+:)?(?:function_calls|invoke)\b/);
+  const prose = (first >= 0 ? text.slice(0, first) : text).trim();
+  return { prose, calls };
+}
+
 function message(content: unknown[], stop: string, model: string): LlmMessage {
   return {
     id: `msg_cli_${Math.random().toString(36).slice(2)}`,
@@ -184,7 +221,18 @@ export function toLlmMessage(reply: string, req: LlmRequest, model: string): Llm
     const text = json !== undefined ? JSON.stringify(json) : reply.trim();
     return message([{ type: 'text', text, citations: null }], 'end_turn', model);
   }
-  const parsed = extractJson(reply) as { text?: unknown; tool_calls?: unknown } | undefined;
+  // Native tool-call markup instead of the JSON contract: prose + <invoke> blocks.
+  const xml = extractXmlCalls(reply);
+  const parsed = (xml.calls.length ? { text: xml.prose, tool_calls: xml.calls } : extractJson(reply)) as
+    { text?: unknown; tool_calls?: unknown } | undefined;
+  // …or the markup inside the JSON's "text": run those calls too and keep only the prose.
+  if (parsed && typeof parsed === 'object' && typeof parsed.text === 'string') {
+    const inner = extractXmlCalls(parsed.text);
+    if (inner.calls.length) {
+      parsed.text = inner.prose;
+      parsed.tool_calls = [...(Array.isArray(parsed.tool_calls) ? parsed.tool_calls : []), ...inner.calls];
+    }
+  }
   if (!parsed || typeof parsed !== 'object') {
     // Not JSON: surface the text; the executor nudges the model to continue with a tool call.
     return message(

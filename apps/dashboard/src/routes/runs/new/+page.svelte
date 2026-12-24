@@ -428,18 +428,26 @@
       {/if}
       <label
         class="mt-4 flex items-start gap-3 rounded-xl bg-surface-2 px-3 py-2.5 text-sm"
+        class:opacity-60={!pre}
         data-testid="report-toggle"
       >
+        <!-- Waits for the preflight: a closed PR turns reporting off, so don't show "on" before we know. -->
         <input
           type="checkbox"
           class="mt-0.5 accent-[var(--brand)]"
-          bind:checked={report}
-          onchange={() => (reportTouched = true)}
+          checked={pre ? report : false}
+          disabled={!pre}
+          onchange={(e) => {
+            report = e.currentTarget.checked;
+            reportTouched = true;
+          }}
         />
         <span>
           <span class="font-medium">{m.new_run_report()}</span>
           <span class="block text-xs text-muted">
-            {report ? m.new_run_report_on() : m.new_run_report_off()}
+            {#if !pre}{m.new_run_checking()}{:else}{report
+                ? m.new_run_report_on()
+                : m.new_run_report_off()}{/if}
             {#if pre?.prState && pre.prState !== 'open'}{m.new_run_report_closed({ state: pre.prState })}{/if}
           </span>
         </span>

@@ -75,6 +75,8 @@ export async function runPlan(ctl: RunController, opts: RunnerOptions): Promise<
 
       let attempt = feature.attempts + 1;
       let instruction: string | undefined;
+      /** Scenario rows of earlier attempts, by plan scenario: a later pass supersedes their AI suggestions. */
+      const earlier = new Map<string, string[]>();
       while (true) {
         feature = await update(feature, { status: 'testing', attempts: attempt, started: true });
         const results: FeatureResult[] = [];
@@ -100,6 +102,8 @@ export async function runPlan(ctl: RunController, opts: RunnerOptions): Promise<
           await heartbeat(ctl);
           if (out.aborted) return 'aborted';
           if (out.status !== 'skipped') await suggestFeedback(ctl, feature, done, out, attempt);
+          if (out.status === 'passed') await supersedeSuggestions(ctl, earlier.get(sc.id) ?? []);
+          earlier.set(sc.id, [...(earlier.get(sc.id) ?? []), row.id]);
           results.push({
             scenarioId: row.id,
             title: sc.title,
@@ -221,6 +225,16 @@ async function suggestFeedback(
     author: 'ai',
   });
   ctl.emit({ type: 'feedback.updated', feedback: fb });
+}
+
+/** A re-run passed: AI suggestions drafted from the earlier failing attempts no longer apply. */
+async function supersedeSuggestions(ctl: RunController, scenarioIds: string[]) {
+  const dismissed = await ctl.recorder.dismissSuggestions(scenarioIds);
+  for (const feedback of dismissed) ctl.emit({ type: 'feedback.updated', feedback });
+  if (dismissed.length) {
+    await ctl.recorder.appendEvent('feedback.superseded', { count: dismissed.length });
+    ctl.systemLog(`dismissed ${dismissed.length} AI suggestion(s) from earlier attempts: the re-run passed`);
+  }
 }
 
 /** Waits for the reviewer's decision; aborts with IdleTimeout after N minutes with no viewer (§5.21). */

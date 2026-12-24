@@ -598,3 +598,17 @@ Non-obvious choices made while implementing `IMPLEMENTATION_PLAN.md`, newest las
     page must not suggest otherwise: `resolveDestinations` now locks GitHub off with the reason.
   - `codex login status` prints to stderr, so `execCli` falls back to stderr when stdout is empty.
   - The workspace repository page now links to its settings page, where login secrets are set.
+- **Found by the second real run (same PR, data prepared in the local database, two features, one re-run):**
+  - The Claude CLI sometimes answers with its native `<invoke name=…><parameter …>` tool markup instead of
+    the JSON reply contract. The agent then showed that markup as text and took no action. `CliLlmClient`
+    now reads those blocks as tool calls, including blocks nested inside the JSON `text` field.
+  - The CLI transcript attached images only after the last assistant turn, so the agent lost the page
+    screenshot one step after a step that returned none. The newest screenshot is now always attached.
+  - When a scenario passes on a re-run, the AI suggestions drafted from its earlier failing attempts are
+    dismissed automatically (event `feedback.superseded`). They described a failure that no longer exists
+    and blocked the final review until dismissed by hand. Suggestions the reviewer already accepted stay.
+  - The wizard's "Report to GitHub" toggle is disabled until the preflight loads, so it no longer shows
+    "on" for a moment before a closed PR turns it off.
+  - Not changed: reviewer answers do not carry over between scenarios, so the agent may ask the same
+    question again in the next scenario. Each scenario starts clean on purpose (fresh browser, own
+    transcript). Carrying answers over is a possible later improvement.

@@ -6,6 +6,7 @@ import {
   insertFeedback,
   insertScenario,
   listFeatures,
+  listFeedback,
   listScenarios,
   materializePlan,
   toFeatureView,
@@ -13,6 +14,7 @@ import {
   toScenarioView,
   updateAction,
   updateFeature,
+  updateFeedback,
   updateRun,
   updateScenario,
   type Db,
@@ -147,6 +149,23 @@ export class DbRecorder implements Recorder {
 
   async createFeedback(f: NewFeedback) {
     return toFeedbackView(await insertFeedback(this.db, { runId: this.runId, ...f }));
+  }
+
+  async dismissSuggestions(scenarioIds: string[]) {
+    if (!scenarioIds.length) return [];
+    const stale = (await listFeedback(this.db, this.runId)).filter(
+      (f) =>
+        f.source === 'ai_suggestion' &&
+        f.state === 'draft' &&
+        f.scenarioId &&
+        scenarioIds.includes(f.scenarioId),
+    );
+    const out = [];
+    for (const f of stale) {
+      const row = await updateFeedback(this.db, f.id, { state: 'dismissed' });
+      if (row) out.push(toFeedbackView(row));
+    }
+    return out;
   }
 
   async heartbeat() {

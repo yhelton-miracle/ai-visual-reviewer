@@ -7,6 +7,7 @@ import {
   latestPlan,
   listActions,
   listFeatures,
+  listFeedback,
   listScenarios,
   materializePlan,
   savePlan,
@@ -184,6 +185,46 @@ describe('DbRecorder', () => {
     expect((await getRun(h.db, run.id))?.costUsd).toBeGreaterThan(0);
     recordedRunId = run.id;
   }, 120_000);
+
+  it('dismisses only draft AI suggestions on the given scenarios (a passing re-run supersedes them)', async () => {
+    const recorder = new DbRecorder(h.db, recordedRunId, null, null);
+    const [s0, s1] = await listScenarios(h.db, recordedRunId);
+    const base = { actionId: null, attempt: 1, kind: 'bug', severity: 'major', screenshotKey: null } as const;
+    const stale = await recorder.createFeedback({
+      ...base,
+      featureId: s0!.featureId,
+      scenarioId: s0!.id,
+      body: 'old',
+      source: 'ai_suggestion',
+      state: 'draft',
+      author: 'ai',
+    });
+    const human = await recorder.createFeedback({
+      ...base,
+      featureId: s0!.featureId,
+      scenarioId: s0!.id,
+      body: 'mine',
+      source: 'human',
+      state: 'accepted',
+      author: 'me',
+    });
+    const other = await recorder.createFeedback({
+      ...base,
+      featureId: s1!.featureId,
+      scenarioId: s1!.id,
+      body: 'other',
+      source: 'ai_suggestion',
+      state: 'draft',
+      author: 'ai',
+    });
+    const out = await recorder.dismissSuggestions([s0!.id]);
+    expect(out.map((f) => f.id)).toEqual([stale.id]);
+    const byId = new Map((await listFeedback(h.db, recordedRunId)).map((f) => [f.id, f.state]));
+    expect(byId.get(stale.id)).toBe('dismissed');
+    expect(byId.get(human.id)).toBe('accepted');
+    expect(byId.get(other.id)).toBe('draft');
+    expect(await recorder.dismissSuggestions([])).toEqual([]);
+  });
 });
 
 describe('generate_specs job', () => {
